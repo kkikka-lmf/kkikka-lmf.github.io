@@ -147,6 +147,7 @@
       return {
         name: String((s && s.name) || ''),
         species: s && DATA.SPECIES.indexOf(s.species) >= 0 ? s.species : '',
+        photo: s && typeof s.photo === 'string' && s.photo.indexOf('data:image/') === 0 ? s.photo : null,
         hiden: ((s && s.hiden) || []).map(normalizeSecret).filter(function (s2) { return s2.name; })
       };
     });
@@ -484,7 +485,14 @@
         (ind.sources || []).forEach(function (src, i) {
           if (!src.hiden.length && !src.name) return;
           var band = el('div', 'source-band');
-          var icon = speciesIcon(src.species, 'source-icon');
+          var icon = null;
+          if (src.photo) {
+            icon = el('img', 'source-icon');
+            icon.src = src.photo;
+            icon.alt = src.name || '';
+          } else {
+            icon = speciesIcon(src.species, 'source-icon');
+          }
           if (icon) band.appendChild(icon); else band.classList.add('no-icon');
           band.appendChild(el('span', null, (i + 1) + '体目' + (src.name ? '　' + src.name : '')));
           panel.appendChild(band);
@@ -1064,6 +1072,7 @@
       return {
         title: s.title, nameEditable: !!s.nameEditable, name: s.name || '',
         species: s.species || '',
+        photo: s.photo || null,
         secrets: (s.secrets || []).map(function (sec) { return clone(sec); })
       };
     });
@@ -1079,6 +1088,19 @@
           nameInput.addEventListener('input', function () { sec.name = nameInput.value; });
           nameInputs[si] = nameInput;
           root.appendChild(formRow('名前', nameInput));
+          if (sec.photo) {
+            var photoRow = el('div', 'source-photo-row');
+            var photoImg = el('img', 'source-photo');
+            photoImg.src = sec.photo;
+            photoImg.alt = 'スクショから拾ったアイコン';
+            var photoRemove = el('button', 'btn small danger', 'アイコンを外す');
+            photoRemove.type = 'button';
+            photoRemove.addEventListener('click', function () { sec.photo = null; draw(); });
+            photoRow.appendChild(photoImg);
+            photoRow.appendChild(el('span', 'form-note', 'スクショから拾ったアイコン'));
+            photoRow.appendChild(photoRemove);
+            root.appendChild(photoRow);
+          }
           // 伝授元の種族（血統アイコン「親＝祖父×祖母」の表示用、任意）
           var details = el('details', 'source-species');
           var summary = el('summary', null,
@@ -1192,6 +1214,7 @@
           return {
             name: sec.name,
             species: sec.species || '',
+            photo: sec.photo || null,
             secrets: sec.secrets
               .map(function (s) { return normalizeSecret(s); })
               .filter(function (s) { return s.name; })
@@ -1244,8 +1267,8 @@
 
       var editor = secretEditor([
         { title: '本人の秘伝', secrets: initial.hiden },
-        { title: '伝授元1体目', nameEditable: true, name: initial.sources[0].name, species: initial.sources[0].species, secrets: initial.sources[0].hiden },
-        { title: '伝授元2体目', nameEditable: true, name: initial.sources[1].name, species: initial.sources[1].species, secrets: initial.sources[1].hiden }
+        { title: '伝授元1体目', nameEditable: true, name: initial.sources[0].name, species: initial.sources[0].species, photo: initial.sources[0].photo, secrets: initial.sources[0].hiden },
+        { title: '伝授元2体目', nameEditable: true, name: initial.sources[1].name, species: initial.sources[1].species, photo: initial.sources[1].photo, secrets: initial.sources[1].hiden }
       ], { allowMove: isOcr });
       sheet.appendChild(editor.element);
       var memoInput = el('textarea');
@@ -1279,8 +1302,8 @@
           memo: memoInput.value, photo: photoEd.photo,
           hiden: sections[0].secrets,
           sources: [
-            { name: sections[1].name.trim(), species: sections[1].species, hiden: sections[1].secrets },
-            { name: sections[2].name.trim(), species: sections[2].species, hiden: sections[2].secrets }
+            { name: sections[1].name.trim(), species: sections[1].species, photo: sections[1].photo, hiden: sections[1].secrets },
+            { name: sections[2].name.trim(), species: sections[2].species, photo: sections[2].photo, hiden: sections[2].secrets }
           ],
           createdAt: existing ? existing.createdAt : Date.now(),
           updatedAt: Date.now()
@@ -1417,6 +1440,7 @@
         '<li>秘伝一覧の最後 — 伝授元2体目の下まで</li>' +
         '</ol>' +
         '<p>秘伝が少ない個体は2〜3枚でも大丈夫です。重なって写っている分は自動で取り除きます。' +
+        '秘伝一覧の名前の横のアイコンも拾って個体写真にします。' +
         '画像は外部に送信されず、この端末の中だけで読み取ります。</p>' +
         '<p>初回だけOCRエンジンと日本語データ（数MB）をダウンロードします。2回目からは速くなります。</p>';
       sheet.appendChild(guide);
@@ -1509,6 +1533,26 @@
       new ImageData(crop.data, crop.width, crop.height), 0, 0);
     return canvas;
   }
+  // 名前帯の左の丸い顔アイコンを円形に切り出してdata URLにする
+  function bandIconDataUrl(img, band) {
+    try {
+      var rect = global.SecretOCR.bandIconRect(img, band);
+      var size = rect.x1 - rect.x0;
+      if (size < 20 || rect.y0 < 0 || rect.y1 > img.height) return null;
+      var src = cropToCanvas(img);
+      var out = Math.min(size * 2, 160);
+      var canvas = document.createElement('canvas');
+      canvas.width = out; canvas.height = out;
+      var ctx = canvas.getContext('2d');
+      ctx.beginPath();
+      ctx.arc(out / 2, out / 2, out / 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(src, rect.x0, rect.y0, size, size, 0, 0, out, out);
+      return canvas.toDataURL('image/png');
+    } catch (e) {
+      return null;
+    }
+  }
   function buildDictionary() {
     var seen = {}, dict = [];
     DATA.DICTIONARY.forEach(function (d) {
@@ -1580,7 +1624,10 @@
           var s = p.img.width / 921;
           var bandName = (await ocrCrop(
             OCR.cropRegionForOcr(p.img, 188, band.y0 / s, 520, band.y1 / s, 'white', 4), 7)).replace(/\s/g, '');
-          cur = { bandName: bandName, isSource: band.hasSourceLabel, secrets: [] };
+          cur = {
+            bandName: bandName, isSource: band.hasSourceLabel, secrets: [],
+            icon: p.det.layout === 'list' ? bandIconDataUrl(p.img, band) : null
+          };
           sections.push(cur);
         }
         var cat = OCR.categoryGroupOf(p.img, card);
@@ -1633,10 +1680,10 @@
     });
     return {
       name: assembled.name, species: '', color: '', kind: kind,
-      totalPower: assembled.totalPower, memo: '', photo: null,
+      totalPower: assembled.totalPower, memo: '', photo: assembled.icon || null,
       hiden: assembled.selfSecrets,
       sources: assembled.sources.map(function (src) {
-        return { name: src.name, hiden: src.secrets };
+        return { name: src.name, photo: src.icon || null, hiden: src.secrets };
       }),
       warnings: warnings, nameWarn: true, powerWarn: powerWarn, speciesHint: speciesHint
     };

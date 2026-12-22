@@ -178,6 +178,24 @@
     return bands;
   }
 
+  // 名前帯の左にある丸い顔アイコンの矩形(画像座標)。本人のアイコンは伝授元より大きい
+  // 座標は幅921基準の実測: 本人 中心(114, 帯上端+2) 半径52 / 伝授元 中心(143, 帯上端+5) 半径35
+  function bandIconRect(img, band) {
+    var s = img.width / 921;
+    var spec = band.hasSourceLabel
+      ? { cx: 143, cyOff: 5, r: 35 }
+      : { cx: 114, cyOff: 2, r: 52 };
+    return {
+      x0: Math.round((spec.cx - spec.r) * s),
+      y0: Math.round(band.y0 + (spec.cyOff - spec.r) * s),
+      x1: Math.round((spec.cx + spec.r) * s),
+      y1: Math.round(band.y0 + (spec.cyOff + spec.r) * s),
+      cx: Math.round(spec.cx * s),
+      cy: Math.round(band.y0 + spec.cyOff * s),
+      r: Math.round(spec.r * s)
+    };
+  }
+
   // スクロールバーのつまみ位置(下まで来ているか)。右端の細い列を見る
   function scrollbarInfo(img) {
     var W = img.width, H = img.height;
@@ -379,7 +397,7 @@
   //                 sections: [{bandName, isSource, secrets: [...]}]}]  (sectionsは上から順、帯なし先頭分はbandName=null)
   function assemble(imageResults) {
     var warnings = [];
-    var self = { name: '', secrets: [] };
+    var self = { name: '', secrets: [], icon: null };
     var sources = []; // [{name, secrets}]
     var lastSection = null; // 続き画像の先頭(帯なし)が属するセクション
     var headerName = '', headerPower = null;
@@ -427,7 +445,7 @@
               warnings.push('伝授元が3体分以上見つかりました。確認画面で整理してください。');
               found = sources[sources.length - 1];
             } else {
-              found = { name: sec.bandName || '', secrets: [] };
+              found = { name: sec.bandName || '', secrets: [], icon: null };
               sources.push(found);
             }
           }
@@ -435,6 +453,7 @@
           found.lastImage = idx;
           target = found;
         }
+        if (sec.icon && !target.icon) target.icon = sec.icon;
         target.secrets = mergeSecretLists(target.secrets, sec.secrets);
         lastSection = target;
       });
@@ -444,9 +463,10 @@
       name: headerName || self.name || '',
       totalPower: headerPower,
       selfSecrets: self.secrets,
+      icon: self.icon || null,
       sources: [0, 1].map(function (i) {
-        return sources[i] ? { name: sources[i].name || '', secrets: sources[i].secrets }
-                           : { name: '', secrets: [] };
+        return sources[i] ? { name: sources[i].name || '', secrets: sources[i].secrets, icon: sources[i].icon || null }
+                           : { name: '', secrets: [], icon: null };
       }),
       warnings: warnings.filter(function (w, i) { return warnings.indexOf(w) === i; })
     };
@@ -454,7 +474,7 @@
 
   global.SecretOCR = {
     LAYOUTS: LAYOUTS, px: px, isCream: isCream,
-    detectCards: detectCards, detectBands: detectBands, scrollbarInfo: scrollbarInfo,
+    detectCards: detectCards, detectBands: detectBands, bandIconRect: bandIconRect, scrollbarInfo: scrollbarInfo,
     categoryGroupOf: categoryGroupOf, starsOf: starsOf,
     cropCardForOcr: cropCardForOcr, cropRegionForOcr: cropRegionForOcr,
     matchDictionary: matchDictionary, secretFromOcr: secretFromOcr,
