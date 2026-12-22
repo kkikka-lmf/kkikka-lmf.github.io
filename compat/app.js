@@ -35,14 +35,19 @@ function totalScore(child, f, ff, fm, m, mf, mm, bonus) {
 
 /* 枠条件: {colors:[色index...], types:[種別index...], fixed:種族index or -1}
    entries: [{sp,color,type}] 手持ち/実装全種。null は全血統（制限なし）。
-   種族固定は明示指定として候補範囲より優先する。 */
+   固定と色・種別条件は積集合。固定種族が条件外になった場合（一括絞り込み等）は
+   その固定だけ無効化して条件の候補を使う（Muse版 effectiveSlotConditions と同じ）。 */
 function poolSpecies(slot, entries) {
-  if (slot.fixed >= 0) return [slot.fixed];
-  if (!entries) return ALL_SPECIES.slice();
+  if (!entries) return slot.fixed >= 0 ? [slot.fixed] : ALL_SPECIES.slice();
   const set = new Set();
+  let fixedOk = false;
   for (const e of entries) {
-    if (slot.colors.includes(e.color) && slot.types.includes(e.type)) set.add(e.sp);
+    if (slot.colors.includes(e.color) && slot.types.includes(e.type)) {
+      set.add(e.sp);
+      if (e.sp === slot.fixed) fixedOk = true;
+    }
   }
+  if (slot.fixed >= 0 && fixedOk) return [slot.fixed];
   return [...set].sort((a, b) => a - b);
 }
 
@@ -329,26 +334,44 @@ function filterRowHTML(scope, kind, selected) {
   }
   return html + '</div></div>';
 }
+function slotConditionLabel(slot, showFilters) {
+  if (!showFilters) return '';
+  const bits = [];
+  if (slot.colors.length < ALL_COLORS.length) {
+    bits.push(slot.colors.length ? slot.colors.map(c => D.colors[c]).join('・') : '色なし');
+  }
+  if (slot.types.length < ALL_TYPES.length) {
+    bits.push(slot.types.length ? slot.types.map(t => D.types[t]).join('・') : '種別なし');
+  }
+  return bits.join('／');
+}
+/* 枠カードは全体がタップ対象。タップで下シートが開き、種別・色・種族固定を選べる（Muse版と同じ）。 */
 function slotHTML(scope, slot, label, showFilters) {
-  const hasCondition = slot.fixed >= 0
-    || (showFilters && (slot.colors.length < ALL_COLORS.length || slot.types.length < ALL_TYPES.length));
-  let html = `<div class="slot-card${hasCondition ? ' has-condition' : ' is-unspecified'}${slot.fixed >= 0 ? ' is-fixed' : ''}">`;
-  html += '<div class="slot-head">';
+  const condLabel = slotConditionLabel(slot, showFilters);
+  const hasCondition = slot.fixed >= 0 || !!condLabel;
+  const fromLabel = scope.startsWith('search-') && state.search.mode === 'impl'
+    ? '実装から選ぶ' : '手持ちから選ぶ';
+  let body;
   if (slot.fixed >= 0) {
-    html += `<div class="slot-visual">${iconHTML(slot.fixed, 36)}</div>`;
+    body = `<div class="slot-visual">${iconHTML(slot.fixed, 36)}</div>
+      <div class="slot-main"><span class="slot-fixed-name">${spName(slot.fixed)}</span>
+      ${condLabel ? `<span class="slot-cond">${esc(condLabel)}</span>` : '<span class="slot-hint">タップして選ぶ</span>'}</div>`;
+  } else if (condLabel) {
+    body = `<div class="slot-visual"><span class="slot-plus" aria-hidden="true">＋</span></div>
+      <div class="slot-main"><span class="slot-cond-main">${esc(condLabel)}</span>
+      <span class="slot-hint">${fromLabel}</span></div>`;
   } else {
-    html += '<div class="slot-visual"><span class="slot-plus" aria-hidden="true">＋</span><span class="slot-none">指定なし</span></div>';
+    body = `<div class="slot-visual"><span class="slot-plus" aria-hidden="true">＋</span><span class="slot-none">指定なし</span></div>
+      <div class="slot-main"><span class="slot-hint">タップして選ぶ</span></div>`;
   }
-  html += `<div class="slot-main"><div class="slot-title-row"><span class="slot-name">${label}</span>`;
-  if (slot.fixed >= 0) html += `<span class="slot-fixed-name">${spName(slot.fixed)}</span>`;
-  if (slot.fixed >= 0) html += `<button type="button" class="chip chip-clear" data-action="clear-fixed" data-scope="${scope}">× 解除</button>`;
-  html += '</div>';
-  html += `<button type="button" class="species-pick-btn" data-action="pick-fixed" data-scope="${scope}" aria-label="${label}の種族固定をアイコンで選ぶ"><span class="pick-label">種族固定</span><span class="pick-value">${slot.fixed >= 0 ? esc(SP[slot.fixed]) : '指定なし'}</span><span class="pick-arrow">▾</span></button></div></div>`;
-  if (showFilters) {
-    html += filterRowHTML(scope, 'type', slot.types);
-    html += filterRowHTML(scope, 'color', slot.colors);
-  }
-  return html + '</div>';
+  return `<div class="slot-card${hasCondition ? ' has-condition' : ' is-unspecified'}${slot.fixed >= 0 ? ' is-fixed' : ''}"
+    data-action="open-slot" data-scope="${scope}" data-label="${esc(label)}" role="button" tabindex="0"
+    aria-label="${label}の枠をタップして条件・種族固定を選ぶ">
+    <div class="slot-title-row"><span class="slot-name">${label}</span>
+    ${hasCondition ? `<button type="button" class="slot-clear" data-action="clear-slot" data-scope="${scope}" aria-label="${label}の条件・固定を解除">×</button>` : ''}
+    </div>
+    <div class="slot-head">${body}</div>
+  </div>`;
 }
 function slotsGridHTML(leftHTML, rightHTML, leftTitle, rightTitle) {
   return `<div class="slots-grid">
@@ -606,10 +629,13 @@ function renderRankingSub(pool) {
 /* ---- タイラント ---- */
 function tyrantSelectHTML(idx, label) {
   const val = state.tyrant.species[idx];
-  let html = `<div class="slot-card has-condition is-fixed"><div class="slot-head"><div class="slot-visual">${iconHTML(val, 36)}</div>`;
-  html += `<div class="slot-main"><div class="slot-title-row"><span class="slot-name">${label}</span><span class="slot-fixed-name">${spName(val)}</span></div>`;
-  html += `<button type="button" class="species-pick-btn" data-action="pick-tyrant" data-idx="${idx}" aria-label="${label}の種族をアイコンで選ぶ"><span class="pick-label">種族</span><span class="pick-value">${esc(SP[val])}</span><span class="pick-arrow">▾</span></button>`;
-  return html + '</div></div></div>';
+  return `<div class="slot-card has-condition is-fixed" data-action="open-tyrant" data-idx="${idx}"
+    data-label="${esc(label)}" role="button" tabindex="0" aria-label="${label}の枠をタップして種族を選ぶ">
+    <div class="slot-title-row"><span class="slot-name">${label}</span></div>
+    <div class="slot-head"><div class="slot-visual">${iconHTML(val, 36)}</div>
+    <div class="slot-main"><span class="slot-fixed-name">${spName(val)}</span>
+    <span class="slot-hint">タップして選ぶ</span></div></div>
+  </div>`;
 }
 function renderTyrant() {
   const t = state.tyrant;
@@ -886,23 +912,95 @@ function slotsForScope(scope) {
   if (scope.startsWith('lord-slot-')) return [state.lordSlots[+scope.slice(10)]];
   return [];
 }
-/* ---- 種族アイコンピッカー ---- */
+/* ---- 種族アイコンピッカー／枠シート ---- */
 let pickerCallback = null;
-function openSpeciesPicker(title, current, allowNone, callback) {
-  pickerCallback = callback;
-  $('#picker-title').textContent = title;
-  $('#picker-none').hidden = !allowNone;
-  $('#picker-none').classList.toggle('is-on', current < 0);
-  $('#picker-grid').innerHTML = DISPLAY_ORDER.map(i =>
-    `<button type="button" class="species-cell${i === current ? ' is-on' : ''}" data-action="pick-species" data-sp="${i}" aria-label="${esc(SP[i])}">${iconHTML(i, 40)}<span class="cell-name">${spName(i)}</span></button>`
-  ).join('');
+let slotSheet = null; // {scope, label} 枠シート表示中のみ
+let tyrantSheet = null; // {idx, label}
+function speciesGridHTML(current, enabledSet, disabledNote) {
+  return DISPLAY_ORDER.map(i => {
+    const disabled = enabledSet && !enabledSet.has(i);
+    const note = disabled ? `<span class="cell-note">${disabledNote}</span>`
+      : i === current ? '<span class="cell-note is-current">現在の固定</span>' : '';
+    return `<button type="button" class="species-cell${i === current ? ' is-on' : ''}" data-action="pick-species" data-sp="${i}" ${disabled ? 'disabled' : ''} aria-label="${esc(SP[i])}${disabled ? '（' + disabledNote + '）' : ''}">${iconHTML(i, 40)}<span class="cell-name">${spName(i)}</span>${note}</button>`;
+  }).join('');
+}
+function showPicker() {
   $('#species-picker').hidden = false;
   document.body.classList.add('picker-open');
+}
+function openSpeciesPicker(title, current, allowNone, callback) {
+  pickerCallback = callback;
+  slotSheet = null;
+  tyrantSheet = null;
+  $('#picker-title').textContent = title;
+  $('#picker-filters').innerHTML = '';
+  $('#picker-reset').hidden = true;
+  $('#picker-none').hidden = !allowNone;
+  $('#picker-none').classList.toggle('is-on', current < 0);
+  $('#picker-grid').innerHTML = speciesGridHTML(current, null, '');
+  showPicker();
+}
+/* 枠シート: 種別→オーラ色→種族で固定。色・種別は即適用でシートは開いたまま、
+   種族タップで即固定して閉じる（Muse版 SlotPickerSheet と同じ）。 */
+function slotSheetEntries(scope) {
+  if (scope.startsWith('search-')) return entriesForMode(state.search.mode);
+  return state.hand;
+}
+function renderSlotSheet() {
+  const { scope, label } = slotSheet;
+  const slot = slotsForScope(scope)[0];
+  const entries = slotSheetEntries(scope);
+  const isImpl = scope.startsWith('search-') && state.search.mode === 'impl';
+  $('#picker-title').textContent = `${label}の条件・固定`;
+  $('#picker-none').hidden = true;
+  const reset = $('#picker-reset');
+  reset.hidden = false;
+  reset.textContent = entries ? '指定なし・全色／全種別に戻す' : '指定なしに戻す';
+  if (!entries) {
+    $('#picker-filters').innerHTML = '<div class="chip-label">種族を選ぶ</div>';
+    $('#picker-grid').innerHTML = speciesGridHTML(slot.fixed, null, '');
+    return;
+  }
+  const matched = entries.filter(e => slot.colors.includes(e.color) && slot.types.includes(e.type));
+  const matchedSpecies = new Set(matched.map(e => e.sp));
+  const countText = isImpl
+    ? `条件に合う実装の組み合わせ ${matched.length}通り・${matchedSpecies.size}種族`
+    : `条件に合う手持ち ${matched.length}件・${matchedSpecies.size}種族`;
+  $('#picker-filters').innerHTML =
+    `<div class="sheet-filter-head"><span class="chip-label">その枠の種別（複数選択可）</span><span class="sheet-count">${countText}</span></div>`
+    + filterRowHTML('sheet', 'type', slot.types).replace('<div class="chip-label">種別</div>', '')
+    + '<div class="chip-label sheet-color-label">その枠のオーラ色（複数選択可）</div>'
+    + filterRowHTML('sheet', 'color', slot.colors).replace('<div class="chip-label">オーラ色</div>', '')
+    + '<div class="chip-label sheet-color-label">種族で固定</div>';
+  $('#picker-grid').innerHTML = speciesGridHTML(slot.fixed, matchedSpecies,
+    isImpl ? '条件に合う実装なし' : '条件に合う手持ちなし');
+}
+function openSlotSheet(scope, label) {
+  pickerCallback = null;
+  tyrantSheet = null;
+  slotSheet = { scope, label };
+  renderSlotSheet();
+  showPicker();
+  $('.picker-sheet').scrollTop = 0;
+}
+function openTyrantSheet(idx, label) {
+  pickerCallback = null;
+  slotSheet = null;
+  tyrantSheet = { idx, label };
+  $('#picker-title').textContent = `${label}の種族を選ぶ`;
+  $('#picker-filters').innerHTML = '<div class="chip-label">種族を選ぶ</div>';
+  $('#picker-none').hidden = true;
+  $('#picker-reset').hidden = true;
+  $('#picker-grid').innerHTML = speciesGridHTML(state.tyrant.species[idx], null, '');
+  showPicker();
+  $('.picker-sheet').scrollTop = 0;
 }
 function closeSpeciesPicker() {
   $('#species-picker').hidden = true;
   document.body.classList.remove('picker-open');
   pickerCallback = null;
+  slotSheet = null;
+  tyrantSheet = null;
 }
 function renderActive() {
   renderBonus();
@@ -953,31 +1051,53 @@ document.addEventListener('click', ev => {
     openSpeciesPicker('基準種族を選ぶ', state.ranking.base, false, sp => {
       state.ranking.base = sp; state.ranking.selected = -1; renderRanking();
     });
-  } else if (action === 'pick-fixed') {
-    const slot = slotsForScope(el.dataset.scope)[0];
-    openSpeciesPicker('種族固定を選ぶ', slot.fixed, true, sp => {
-      slot.fixed = sp; renderActive();
-    });
-  } else if (action === 'pick-tyrant') {
-    const idx = +el.dataset.idx;
-    openSpeciesPicker('種族を選ぶ', state.tyrant.species[idx], false, sp => {
-      state.tyrant.species[idx] = sp; renderTyrant();
-    });
+  } else if (action === 'open-slot') {
+    openSlotSheet(el.dataset.scope, el.dataset.label);
+  } else if (action === 'open-tyrant') {
+    openTyrantSheet(+el.dataset.idx, el.dataset.label);
   } else if (action === 'pick-species') {
-    const cb = pickerCallback;
-    closeSpeciesPicker();
-    if (cb) cb(+el.dataset.sp);
+    const sp = +el.dataset.sp;
+    if (slotSheet) {
+      slotsForScope(slotSheet.scope)[0].fixed = sp;
+      closeSpeciesPicker();
+      renderActive();
+    } else if (tyrantSheet) {
+      state.tyrant.species[tyrantSheet.idx] = sp;
+      closeSpeciesPicker();
+      renderTyrant();
+    } else {
+      const cb = pickerCallback;
+      closeSpeciesPicker();
+      if (cb) cb(sp);
+    }
   } else if (action === 'pick-none') {
     const cb = pickerCallback;
     closeSpeciesPicker();
     if (cb) cb(-1);
+  } else if (action === 'pick-reset') {
+    if (slotSheet) {
+      const slot = slotsForScope(slotSheet.scope)[0];
+      slot.fixed = -1;
+      slot.colors = ALL_COLORS.slice();
+      slot.types = ALL_TYPES.slice();
+      closeSpeciesPicker();
+      renderActive();
+    }
   } else if (action === 'pick-close') {
     closeSpeciesPicker();
   } else if (action === 'filter') {
     const scope = el.dataset.scope, kind = el.dataset.kind, value = +el.dataset.value;
     const allValues = kind === 'color' ? ALL_COLORS : ALL_TYPES;
     const key = kind === 'color' ? 'colors' : 'types';
-    if (scope === 'ranking') {
+    if (scope === 'sheet' && slotSheet) {
+      const slot = slotsForScope(slotSheet.scope)[0];
+      slot[key] = applyFilterTap(slot[key], value, allValues);
+      const sheetEl = $('.picker-sheet');
+      const scroll = sheetEl.scrollTop;
+      renderActive();
+      renderSlotSheet();
+      sheetEl.scrollTop = scroll;
+    } else if (scope === 'ranking') {
       state.ranking[key] = applyFilterTap(state.ranking[key], value, allValues);
       renderRanking();
     } else if (scope.endsWith('-bulk')) {
@@ -991,8 +1111,11 @@ document.addEventListener('click', ev => {
       slot[key] = applyFilterTap(slot[key], value, allValues);
       renderActive();
     }
-  } else if (action === 'clear-fixed') {
-    slotsForScope(el.dataset.scope)[0].fixed = -1;
+  } else if (action === 'clear-slot') {
+    const slot = slotsForScope(el.dataset.scope)[0];
+    slot.fixed = -1;
+    slot.colors = ALL_COLORS.slice();
+    slot.types = ALL_TYPES.slice();
     renderActive();
   } else if (action === 'bonus') {
     const b = el.dataset.scope === 'lord' ? state.lordBonus : state.sharedBonus;
@@ -1070,7 +1193,8 @@ $('#species-picker').addEventListener('click', ev => {
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && !$('#species-picker').hidden) closeSpeciesPicker();
-  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.action === 'general-card') {
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset
+      && ['general-card', 'open-slot', 'open-tyrant'].includes(ev.target.dataset.action)) {
     ev.preventDefault();
     ev.target.click();
   }

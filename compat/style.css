@@ -349,3 +349,20 @@ body.picker-open{overflow:hidden}
 .trio-parent{width:50%;margin:0 auto}
 .trio-gps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 @media (max-width:430px){ .trio-parent{width:62%} }
+
+/* 枠カード（タップで下シート） */
+.slot-card{position:relative;cursor:pointer;width:100%;text-align:left}
+.slot-card .slot-title-row{justify-content:space-between}
+.slot-clear{border:none;background:transparent;color:var(--muted);width:28px;height:28px;
+  border-radius:50%;font-size:16px;font-weight:900;cursor:pointer;flex:none;line-height:1}
+.slot-main{display:flex;flex-direction:column;gap:2px;justify-content:center}
+.slot-cond,.slot-hint{font-size:11px;color:var(--muted);font-weight:700}
+.slot-cond-main{font-size:14px;font-weight:900}
+.sheet-filter-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.sheet-count{font-size:11px;color:var(--muted);font-weight:700}
+.sheet-color-label{margin-top:12px}
+#picker-filters .filter-group{margin-top:2px}
+.picker-reset{margin:12px 0 0}
+.species-cell:disabled{opacity:.38;cursor:default}
+.cell-note{font-size:7px;font-weight:700;color:var(--muted);line-height:1.15;text-align:center}
+.cell-note.is-current{color:var(--accent-strong)}
