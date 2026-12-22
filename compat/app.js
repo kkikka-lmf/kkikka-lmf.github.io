@@ -189,12 +189,13 @@ function generalBoth(judged, poolsF, poolsM, bonus, judge, parentsFixed, limit) 
 /* ロード側: ノーブル側3体固定、ロード側3枠を完全列挙。
    全体値 = 224 + 両側 + 父母相性(高い向き) + 汎用ボーナス + ロード側ボーナス */
 function lordSearch(nobleSide, judged, pools, bonusTotal, judge, limit) {
+  // ノーブル側は固定なので、子血統ごとの片側分は一度だけ計算する
+  const nobleVec = judged.map(c => sideScore(c, nobleSide.p, nobleSide.g1, nobleSide.g2));
   const out = [];
   for (const p of pools[0]) for (const g1 of pools[1]) for (const g2 of pools[2]) {
     const pcF = compat(nobleSide.p, p), pcM = compat(p, nobleSide.p);
     const pc = Math.max(pcF, pcM);
-    const values = judged.map(c => 224
-      + sideScore(c, nobleSide.p, nobleSide.g1, nobleSide.g2)
+    const values = judged.map((c, i) => 224 + nobleVec[i]
       + sideScore(c, p, g1, g2) + pc + bonusTotal);
     const mt = metricsOf(values);
     out.push({ p, g1, g2, parentsCompat: pc, nobleIsFather: pcF >= pcM,
@@ -272,7 +273,9 @@ const state = {
   tyrant: { ver: 'both', side: 'f',
             species: ['ピクシー', 'カワズモー', 'ピクシー', 'ハム', 'イルミネ', 'カワズモー'].map(s => SP_IDX[s]) },
   general: { children: new Set(), ver: 'single', judge: 'min',
-             slotsA: makeSlots(3), slotsB: makeSlots(3), lordFixed: null, lastResults: [] },
+             slotsA: makeSlots(3), slotsB: makeSlots(3), lordFixed: null, lastResults: [],
+             cacheKey: '', cacheResults: [], lordCacheKey: '', lordCacheResults: [],
+             scrollBeforeLord: 0 },
   zanExclude: true,
 };
 const SEARCH_LABELS = ['父', '父祖父', '父祖母', '母', '母祖父', '母祖母'];
@@ -719,29 +722,40 @@ function renderGeneral() {
     return;
   }
   if (g.ver === 'single') {
-    const results = generalSingle(judged, poolsA, bonus, g.judge, 20);
+    // ボーナスは全候補に同額乗るだけなので、検索結果はボーナスなしでキャッシュし表示時に足す
+    const cacheKey = JSON.stringify(['single', judged, poolsA, g.judge]);
+    if (g.cacheKey !== cacheKey) {
+      g.cacheKey = cacheKey;
+      g.cacheResults = generalSingle(judged, poolsA, 0, g.judge, 20);
+    }
+    const results = g.cacheResults;
     g.lastResults = results;
     $('#general-results').innerHTML =
       '<p class="hint">片親表示（112＋片側＋ボーナス）。カードをタップすると、その組み合わせをノーブル側に固定してロード側で王冠を狙う画面が開きます。</p>' +
       results.map((r, i) => `
       <div class="card tappable" data-action="general-card" data-index="${i}" role="button" tabindex="0">
         <div class="card-top">${rankBadgeHTML(i, true)}
-          <span class="score-label">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, true)}
-          <span class="card-sub">平均 ${fmt(r.avg)}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</span></div>
+          <span class="score-label">最低値</span><span class="score">${fmt(r.min + bonus)}</span>${symbolHTML(r.min + bonus, true)}
+          <span class="card-sub">平均 ${fmt(r.avg + bonus)}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</span></div>
         ${trioHTML(r, SIDE_LABELS_SINGLE)}
         ${valueChipsHTML(selected, c => 112 + sideScore(c, r.p, r.g1, r.g2) + bonus, 330, true, judged)}
       </div>`).join('');
   } else {
     const parentsFixed = g.slotsA[0].fixed >= 0 || g.slotsB[0].fixed >= 0;
-    const results = generalBoth(judged, poolsA, poolsB, bonus, g.judge, parentsFixed, 20);
+    const cacheKey = JSON.stringify(['both', judged, poolsA, poolsB, g.judge, parentsFixed]);
+    if (g.cacheKey !== cacheKey) {
+      g.cacheKey = cacheKey;
+      g.cacheResults = generalBoth(judged, poolsA, poolsB, 0, g.judge, parentsFixed, 20);
+    }
+    const results = g.cacheResults;
     g.lastResults = [];
     $('#general-results').innerHTML =
       `<p class="hint">全体値（224＋両側＋父母相性＋ボーナス）${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</p>` +
       results.map((r, i) => `
       <div class="card">
         <div class="card-top">${rankBadgeHTML(i, true)}
-          <span class="score-label">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, false)}
-          <span class="card-sub">平均 ${fmt(r.avg)}／父母相性 ${fmt(r.parentsCompat)}</span></div>
+          <span class="score-label">最低値</span><span class="score">${fmt(r.min + bonus)}</span>${symbolHTML(r.min + bonus, false)}
+          <span class="card-sub">平均 ${fmt(r.avg + bonus)}／父母相性 ${fmt(r.parentsCompat)}</span></div>
         ${valueChipsHTML(selected, c => 224 + sideScore(c, r.f.p, r.f.g1, r.f.g2)
           + sideScore(c, r.m.p, r.m.g1, r.m.g2) + r.parentsCompat + bonus, 660, false, judged)}
         <div class="family">
@@ -777,17 +791,26 @@ function renderLord() {
     return;
   }
   const bonusTotal = bonusValue(state.sharedBonus) + bonusValue(state.lordBonus);
-  const results = lordSearch(fixed, judged, pools, bonusTotal, 'min', 20);
+  // 汎用検索と同じく、検索結果はボーナスなしでキャッシュし表示時に足す
+  const lordCacheKey = JSON.stringify([fixed.p, fixed.g1, fixed.g2, judged, pools]);
+  if (g.lordCacheKey !== lordCacheKey) {
+    g.lordCacheKey = lordCacheKey;
+    g.lordCacheResults = lordSearch(fixed, judged, pools, 0, 'min', 20);
+  }
+  const results = g.lordCacheResults;
   $('#lord-results').innerHTML = results.map((r, i) => {
-    const shortage = 660 - r.min;
+    const min = r.min + bonusTotal;
+    const reach = judged.filter(c => 224 + sideScore(c, fixed.p, fixed.g1, fixed.g2)
+      + sideScore(c, r.p, r.g1, r.g2) + r.parentsCompat + bonusTotal >= 660).length;
+    const shortage = 660 - min;
     const shortageText = shortage <= 0
       ? '全血統で王冠到達'
       : `あと${fmt(shortage)}で全血統王冠（追加の共通III×${Math.ceil(shortage / 12.5)}個分）`;
     return `
     <div class="card">
       <div class="card-top">${rankBadgeHTML(i, true)}
-        <span class="score-label">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, false)}
-        <span class="card-sub">平均 ${fmt(r.avg)}／王冠到達 ${r.reach}/${judged.length}血統</span></div>
+        <span class="score-label">最低値</span><span class="score">${fmt(min)}</span>${symbolHTML(min, false)}
+        <span class="card-sub">平均 ${fmt(r.avg + bonusTotal)}／王冠到達 ${reach}/${judged.length}血統</span></div>
       <div class="card-sub">${shortageText}／父母相性 ${fmt(r.parentsCompat)}（ノーブル側=${r.nobleIsFather ? '父' : '母'}）</div>
       ${trioHTML(r, SIDE_LABELS_SINGLE)}
       ${valueChipsHTML(selected, c => 224 + sideScore(c, fixed.p, fixed.g1, fixed.g2)
@@ -977,6 +1000,7 @@ document.addEventListener('click', ev => {
       p: r.p, g1: r.g1, g2: r.g2,
       children: [...state.general.children].sort((a, b) => a - b),
     };
+    state.general.scrollBeforeLord = window.scrollY;
     $('#general-main').hidden = true;
     $('#lord-main').hidden = false;
     renderLord();
@@ -1045,6 +1069,7 @@ $('#lord-back').addEventListener('click', () => {
   $('#lord-main').hidden = true;
   $('#general-main').hidden = false;
   renderGeneral();
+  window.scrollTo(0, state.general.scrollBeforeLord || 0);
 });
 $('#hand-export').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(handExportData(), null, 2)], { type: 'application/json' });

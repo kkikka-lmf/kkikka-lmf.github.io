@@ -324,6 +324,10 @@
   "category": "技"
  },
  {
+  "name": "零距離技（黒）",
+  "category": "技"
+ },
+ {
   "name": "零距離適性",
   "category": "適性"
  },

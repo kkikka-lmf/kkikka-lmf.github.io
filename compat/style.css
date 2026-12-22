@@ -242,7 +242,7 @@ div.rank-row{cursor:default}
 .cell-name .est{display:block;margin:2px auto 0;padding:0 3px;font-size:7px}
 
 /* 手持ち登録 */
-.hand-colors{position:sticky;top:66px;z-index:20;display:grid;grid-template-columns:repeat(6,1fr);
+.hand-colors{position:sticky;top:68px;z-index:20;display:grid;grid-template-columns:repeat(6,1fr);
   gap:6px;background:var(--bg);padding:6px 0}
 .hand-color{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
   min-height:52px;padding:8px 2px;border:1px solid var(--border);border-radius:16px;
@@ -297,4 +297,10 @@ div.rank-row{cursor:default}
 .gp-row .gp-name{grid-area:name}
 .gp-row .val{grid-area:val}
 .cell-name{word-break:normal;overflow-wrap:anywhere}
+.cell-name .est{font-size:6px;padding:0 2px;letter-spacing:-.5px}
+.parent-name,.gp-name{white-space:nowrap}
+@media (max-width:430px){
+  .parent-name{font-size:14px;letter-spacing:-.5px}
+  .gp-name{font-size:13px;letter-spacing:-.5px}
+}
 @media (min-width:560px){ .class-grid{grid-template-columns:repeat(7,1fr)} }

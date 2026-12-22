@@ -348,10 +348,19 @@
   }
   // 既存リスト a に新しいリスト b を、重なりを照合してつなぐ
   function mergeSecretLists(a, b) {
-    if (!a.length) return b.slice();
-    if (!b.length) return a.slice();
-    return alignLists(a, b).map(function (p) {
+    var merged;
+    if (!a.length) merged = b.slice();
+    else if (!b.length) merged = a.slice();
+    else merged = alignLists(a, b).map(function (p) {
       return p.a && p.b ? mergePair(p.a, p.b) : (p.a || p.b);
+    });
+    // ノーブル秘伝は1体に1枚だけ。重なり照合で二重に入ったら最初の1枚を残す
+    var nobleSeen = false;
+    return merged.filter(function (s) {
+      if (s.category !== 'ノーブル') return true;
+      if (nobleSeen) return false;
+      nobleSeen = true;
+      return true;
     });
   }
   // 2リストが同じセクションの重なり撮影らしいか(0〜1)
@@ -405,8 +414,11 @@
           var found = null, bestSim = 0;
           sources.forEach(function (s) {
             if (s.lastImage === idx) return;
-            var sim = (sec.bandName && s.name) ? nameSim(s.name, sec.bandName)
-                                              : listSimilarity(s.secrets, sec.secrets);
+            // 帯名のOCRは誤読しやすいので、秘伝の並びがほぼ一致するときはそちらでも同一とみなす
+            // （別体の並びは大会秘伝が共通でも類似度0.5程度にとどまるため0.6超を条件にする）
+            var sim = (sec.bandName && s.name) ? nameSim(s.name, sec.bandName) : 0;
+            var listSim = listSimilarity(s.secrets, sec.secrets);
+            if (listSim > 0.6) sim = Math.max(sim, listSim);
             if (sim > bestSim) { bestSim = sim; found = s; }
           });
           if (bestSim < 0.5) found = null;
@@ -436,7 +448,7 @@
         return sources[i] ? { name: sources[i].name || '', secrets: sources[i].secrets }
                            : { name: '', secrets: [] };
       }),
-      warnings: warnings
+      warnings: warnings.filter(function (w, i) { return warnings.indexOf(w) === i; })
     };
   }
 

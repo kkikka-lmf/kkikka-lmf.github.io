@@ -130,7 +130,7 @@
     s = s || {};
     var name = String(s.name || '').trim();
     var category = DATA.CATEGORIES.indexOf(s.category) >= 0 ? s.category : '大会';
-    if (category === 'ノーブル' || /^高貴なる/.test(name)) { name = 'ノーブル'; category = 'ノーブル'; }
+    if (category === 'ノーブル' || name === 'ノーブル' || /^高貴なる/.test(name)) { name = 'ノーブル'; category = 'ノーブル'; }
     var stars = Math.max(1, Math.min(6, parseInt(s.stars != null ? s.stars : s.rankStars, 10) || 1));
     return { name: name, category: category, stars: stars };
   }
@@ -139,10 +139,11 @@
     var sources = (x.sources || []).slice(0, 2).map(function (s) {
       return {
         name: String((s && s.name) || ''),
+        species: s && DATA.SPECIES.indexOf(s.species) >= 0 ? s.species : '',
         hiden: ((s && s.hiden) || []).map(normalizeSecret).filter(function (s2) { return s2.name; })
       };
     });
-    while (sources.length < 2) sources.push({ name: '', hiden: [] });
+    while (sources.length < 2) sources.push({ name: '', species: '', hiden: [] });
     return {
       id: String(x.id || uid()),
       name: String(x.name || ''),
@@ -457,12 +458,16 @@
     main.appendChild(metaLine(ind, true));
     head.appendChild(main);
     head.appendChild(el('span', 'chevron', open ? '▾' : '▸'));
-    head.addEventListener('click', function () {
+    var toggleOpen = function () {
       ui.openIds[ind.id] = !open;
       renderIndividuals();
-    });
+    };
+    head.addEventListener('click', toggleOpen);
     card.appendChild(head);
-    card.appendChild(summaryBox(sum, !open && mode === 'standard'));
+    var sumBox = summaryBox(sum, !open && mode === 'standard');
+    sumBox.classList.add('tappable');
+    sumBox.addEventListener('click', toggleOpen);
+    card.appendChild(sumBox);
 
     if (mode === 'detail' || open) {
       var panel = el('div', 'cream-panel');
@@ -553,10 +558,11 @@
     main.appendChild(lordLine);
     head.appendChild(main);
     head.appendChild(el('span', 'chevron', open ? '▾' : '▸'));
-    head.addEventListener('click', function () {
+    var toggleLordOpen = function () {
       ui.lordOpenIds[lord.id] = !open;
       renderLords();
-    });
+    };
+    head.addEventListener('click', toggleLordOpen);
     card.appendChild(head);
 
     var q = ui.lordApplied.search.toLowerCase();
@@ -571,6 +577,8 @@
     if (lord.abilities.length || open) {
       var box = el('div', 'summary-box');
       if (!open) {
+        box.classList.add('tappable');
+        box.addEventListener('click', toggleLordOpen);
         var shown = lord.abilities.slice(0, 8);
         var wrap = abilityChips(shown);
         if (lord.abilities.length > shown.length) {
@@ -679,7 +687,14 @@
     bossGroup.appendChild(el('h3', null, 'ボスモン秘伝'));
     var bossChips = el('div', 'chips');
     bossChips.appendChild(chip('指定なし', !f.boss, function () { f.boss = ''; rerender(); }));
-    DATA.BOSSMON_KNOWN.forEach(function (name) {
+    // 既知6種に加え、記録に現れたボスモン名も選べるようにする
+    var bossNames = DATA.BOSSMON_KNOWN.slice();
+    state.individuals.forEach(function (ind) {
+      allSecrets(ind).forEach(function (s) {
+        if (s.category === 'ボスモン' && bossNames.indexOf(s.name) < 0) bossNames.push(s.name);
+      });
+    });
+    bossNames.forEach(function (name) {
       bossChips.appendChild(chip(name, f.boss === name, function () {
         f.boss = f.boss === name ? '' : name; rerender();
       }));
@@ -765,7 +780,8 @@
 
     var footer = el('div', 'filter-footer');
     var reset = el('button', 'btn small', 'リセット');
-    reset.disabled = !isFilterActive(f, defaultIndividualFilter());
+    reset.disabled = !isFilterActive(f, defaultIndividualFilter()) &&
+      !isFilterActive(ui.indApplied, defaultIndividualFilter());
     reset.addEventListener('click', function () {
       ui.indPending = defaultIndividualFilter();
       ui.indApplied = defaultIndividualFilter();
@@ -819,7 +835,8 @@
 
     var footer = el('div', 'filter-footer');
     var reset = el('button', 'btn small', 'リセット');
-    reset.disabled = !isFilterActive(f, defaultLordFilter());
+    reset.disabled = !isFilterActive(f, defaultLordFilter()) &&
+      !isFilterActive(ui.lordApplied, defaultLordFilter());
     reset.addEventListener('click', function () {
       ui.lordPending = defaultLordFilter();
       ui.lordApplied = defaultLordFilter();
@@ -832,9 +849,11 @@
   }
 
   // ---------- モーダル ----------
-  function openModal(build) {
+  var modalOnClose = null;
+  function openModal(build, onClose) {
     var root = document.getElementById('modal-root');
     root.innerHTML = '';
+    modalOnClose = onClose || null;
     var overlay = el('div', 'modal-overlay');
     var sheet = el('div', 'modal-sheet');
     overlay.appendChild(sheet);
@@ -847,6 +866,7 @@
   }
   function closeModal() {
     document.getElementById('modal-root').innerHTML = '';
+    if (modalOnClose) { var fn = modalOnClose; modalOnClose = null; fn(); }
   }
   function formRow(labelText, input) {
     var row = el('div', 'form-row');
@@ -861,7 +881,7 @@
     if (placeholder) input.placeholder = placeholder;
     return input;
   }
-  function speciesPicker(value) {
+  function speciesPicker(value, onChange) {
     var wrap = el('div', 'species-picker');
     var current = value || '';
     var buttons = {};
@@ -877,6 +897,7 @@
         b.addEventListener('click', function () {
           current = current === sp ? '' : sp;
           draw();
+          if (onChange) onChange(current);
         });
         buttons[sp] = b;
         grid.appendChild(b);
@@ -1008,6 +1029,7 @@
     var sections = initialSections.map(function (s) {
       return {
         title: s.title, nameEditable: !!s.nameEditable, name: s.name || '',
+        species: s.species || '',
         secrets: (s.secrets || []).map(function (sec) { return clone(sec); })
       };
     });
@@ -1023,6 +1045,17 @@
           nameInput.addEventListener('input', function () { sec.name = nameInput.value; });
           nameInputs[si] = nameInput;
           root.appendChild(formRow('名前', nameInput));
+          // 伝授元の種族（血統アイコン「親＝祖父×祖母」の表示用、任意）
+          var details = el('details', 'source-species');
+          var summary = el('summary', null,
+            '種族（血統表示用・任意）: ' + (sec.species || '未選択'));
+          details.appendChild(summary);
+          var picker = speciesPicker(sec.species, function (sp) {
+            sec.species = sp;
+            summary.textContent = '種族（血統表示用・任意）: ' + (sp || '未選択');
+          });
+          details.appendChild(picker.element);
+          root.appendChild(details);
         }
         var editor = el('div', 'secret-editor');
         sec.secrets.forEach(function (secret, i) {
@@ -1124,6 +1157,7 @@
         return sections.map(function (sec) {
           return {
             name: sec.name,
+            species: sec.species || '',
             secrets: sec.secrets
               .map(function (s) { return normalizeSecret(s); })
               .filter(function (s) { return s.name; })
@@ -1182,8 +1216,8 @@
 
       var editor = secretEditor([
         { title: '本人の秘伝', secrets: initial.hiden },
-        { title: '伝授元1体目', nameEditable: true, name: initial.sources[0].name, secrets: initial.sources[0].hiden },
-        { title: '伝授元2体目', nameEditable: true, name: initial.sources[1].name, secrets: initial.sources[1].hiden }
+        { title: '伝授元1体目', nameEditable: true, name: initial.sources[0].name, species: initial.sources[0].species, secrets: initial.sources[0].hiden },
+        { title: '伝授元2体目', nameEditable: true, name: initial.sources[1].name, species: initial.sources[1].species, secrets: initial.sources[1].hiden }
       ], { allowMove: isOcr });
       sheet.appendChild(editor.element);
 
@@ -1195,9 +1229,15 @@
       var save = el('button', 'btn primary', isOcr ? 'この内容で登録' : '保存');
       save.addEventListener('click', function () {
         var name = nameInput.value.trim();
-        if (!name) { error.textContent = '名前を入力してください。'; return; }
-        if (!speciesSel.value) { error.textContent = '種族を選んでください。'; return; }
-        if (!colorRadio.value) { error.textContent = 'オーラ色を選んでください。'; return; }
+        var missing = !name ? ['名前を入力してください。', nameInput]
+          : !speciesSel.value ? ['種族を選んでください。', speciesSel.element]
+          : !colorRadio.value ? ['オーラ色を選んでください。', colorRadio.element] : null;
+        if (missing) {
+          error.textContent = missing[0];
+          missing[1].scrollIntoView({ block: 'center' });
+          if (missing[1].focus) missing[1].focus({ preventScroll: true });
+          return;
+        }
         var sections = editor.getSections();
         var record = normalizeIndividual({
           id: existing ? existing.id : uid(),
@@ -1207,8 +1247,8 @@
           memo: memoInput.value, photo: photoEd.photo,
           hiden: sections[0].secrets,
           sources: [
-            { name: sections[1].name.trim(), hiden: sections[1].secrets },
-            { name: sections[2].name.trim(), hiden: sections[2].secrets }
+            { name: sections[1].name.trim(), species: sections[1].species, hiden: sections[1].secrets },
+            { name: sections[2].name.trim(), species: sections[2].species, hiden: sections[2].secrets }
           ],
           createdAt: existing ? existing.createdAt : Date.now(),
           updatedAt: Date.now()
@@ -1282,9 +1322,15 @@
       var save = el('button', 'btn primary', '保存');
       save.addEventListener('click', function () {
         var name = nameInput.value.trim();
-        if (!name) { error.textContent = '名前を入力してください。'; return; }
-        if (!speciesSel.value) { error.textContent = '種族を選んでください。'; return; }
-        if (!colorRadio.value) { error.textContent = 'オーラ色を選んでください。'; return; }
+        var missing = !name ? ['名前を入力してください。', nameInput]
+          : !speciesSel.value ? ['種族を選んでください。', speciesSel.element]
+          : !colorRadio.value ? ['オーラ色を選んでください。', colorRadio.element] : null;
+        if (missing) {
+          error.textContent = missing[0];
+          missing[1].scrollIntoView({ block: 'center' });
+          if (missing[1].focus) missing[1].focus({ preventScroll: true });
+          return;
+        }
         var record = normalizeLord({
           id: existing ? existing.id : uid(),
           name: name, species: speciesSel.value, color: colorRadio.value,
@@ -1315,6 +1361,7 @@
   // ---------- スクリーンショット登録 ----------
   var ocrWorker = null;
   var ocrCancelled = false;
+  var ocrRunning = false;
   function loadTesseractScript() {
     if (global.Tesseract) return Promise.resolve();
     return new Promise(function (resolve, reject) {
@@ -1367,6 +1414,10 @@
       });
       var start = el('button', 'btn primary', '読み取る');
       start.addEventListener('click', function () {
+        if (ocrRunning) {
+          error.textContent = '前の読み取りが終わるまで少し待ってください。';
+          return;
+        }
         if (!fileInput.files.length) {
           error.textContent = 'スクリーンショットを選んでください。';
           return;
@@ -1376,14 +1427,17 @@
         fileInput.disabled = true;
         progressWrap.hidden = false;
         ocrCancelled = false;
+        ocrRunning = true;
         runOcr(Array.prototype.slice.call(fileInput.files), function (ratio, text) {
           barInner.style.width = Math.round(ratio * 100) + '%';
           progressText.textContent = text;
         }).then(function (initial) {
+          ocrRunning = false;
           if (ocrCancelled) return;
           close();
           openIndividualForm(null, initial);
         }).catch(function (e) {
+          ocrRunning = false;
           if (ocrCancelled) return;
           start.disabled = false;
           fileInput.disabled = false;
@@ -1394,7 +1448,7 @@
       actions.appendChild(cancel);
       actions.appendChild(start);
       sheet.appendChild(actions);
-    });
+    }, function () { ocrCancelled = true; });
   }
   function imageFileToPixels(file) {
     return new Promise(function (resolve, reject) {
