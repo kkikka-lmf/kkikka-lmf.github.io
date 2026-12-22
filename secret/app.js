@@ -1339,8 +1339,9 @@
         if (secret.flags.starAmbiguous) reasons.push('星数が怪しい');
         candRow.appendChild(el('span', null, '⚠ ' + reasons.join('・') + (secret.ocrRaw ? '（OCR: ' + secret.ocrRaw + '）' : '')));
         (secret.candidates || []).forEach(function (cand) {
-          if (cand.name === secret.name) return;
-          var b = el('button', 'candidate-btn', cand.name);
+          var isCurrent = cand.name === secret.name;
+          var b = el('button', 'candidate-btn' + (isCurrent ? ' current' : ''),
+            isCurrent ? '✓ ' + cand.name + '（このまま）' : cand.name);
           b.type = 'button';
           b.addEventListener('click', function () {
             secret.name = cand.name;
@@ -1350,6 +1351,20 @@
           });
           candRow.appendChild(b);
         });
+        if (secret.flags.starAmbiguous) {
+          for (var st2 = 1; st2 <= 6; st2++) {
+            (function (stVal) {
+              var sb = el('button', 'candidate-btn' + (Number(secret.stars) === stVal ? ' current' : ''), '★' + stVal);
+              sb.type = 'button';
+              sb.addEventListener('click', function () {
+                secret.stars = stVal;
+                secret.flags.starAmbiguous = false;
+                draw();
+              });
+              candRow.appendChild(sb);
+            })(st2);
+          }
+        }
         row.appendChild(candRow);
       }
       return row;
@@ -1372,6 +1387,41 @@
     };
   }
 
+  // OCRで名前の読みが割れたときの候補ボタン
+  function nameCandidateRow(candidates, nameInput) {
+    var uniq = [];
+    (candidates || []).forEach(function (c) {
+      if (c && uniq.indexOf(c) < 0) uniq.push(c);
+    });
+    if (uniq.length < 2) return null;
+    var row = el('div', 'candidate-row name-candidates');
+    row.appendChild(el('span', null, '名前の候補:'));
+    uniq.forEach(function (c) {
+      var b = el('button', 'candidate-btn' + (nameInput.value === c ? ' current' : ''), c);
+      b.type = 'button';
+      b.addEventListener('click', function () {
+        nameInput.value = c;
+        nameInput.classList.remove('field-warn');
+        Array.prototype.forEach.call(row.querySelectorAll('.candidate-btn'), function (x) {
+          x.classList.toggle('current', x.textContent === c);
+        });
+      });
+      row.appendChild(b);
+    });
+    return row;
+  }
+  function ocrCheckCount(initial) {
+    var n = 0;
+    [initial.hiden || []].concat((initial.sources || []).map(function (s) { return s.hiden || []; }))
+      .forEach(function (list) {
+        list.forEach(function (sec) {
+          if (sec.flags && (sec.flags.lowScore || sec.flags.tie || sec.flags.starAmbiguous)) n++;
+        });
+      });
+    (initial.abilityDetails || []).forEach(function (a) { if (a.flagged) n++; });
+    return n;
+  }
+
   // 個体フォーム(手入力・編集・OCR確認 共通)
   function openIndividualForm(existing, ocrInitial) {
     refreshSecretNameDatalist();
@@ -1389,12 +1439,19 @@
         sheet.appendChild(warn);
       }
       if (isOcr) {
+        var checkN = ocrCheckCount(ocrInitial);
         sheet.appendChild(el('p', 'form-note',
-          '赤く光っている行は読み取りが怪しいところです。候補ボタンで直すか、直接書き換えてください。種族とオーラ色は自動判別できないので選んでください。'));
+          (checkN ? '要確認は' + checkN + '件です。赤く光っている行だけ確かめれば大丈夫です。候補ボタンで直すか、直接書き換えてください。'
+                  : '読み取りは安定しています。名前・総合力・種族だけ確かめてください。') +
+          '種族は自動判別できないので選んでください。'));
       }
       var nameInput = textInput(initial.name, '個体の名前');
       if (isOcr && ocrInitial.nameWarn) nameInput.classList.add('field-warn');
       sheet.appendChild(formRow('名前', nameInput));
+      if (isOcr) {
+        var nameCand = nameCandidateRow(ocrInitial.nameCandidates, nameInput);
+        if (nameCand) sheet.appendChild(nameCand);
+      }
       var powerInput = el('input');
       powerInput.type = 'number';
       powerInput.inputMode = 'numeric';
@@ -1494,12 +1551,19 @@
         sheet.appendChild(warn);
       }
       if (isOcr) {
+        var checkN2 = ocrCheckCount(ocrInitial);
         sheet.appendChild(el('p', 'form-note',
-          '赤く光っている行は読み取りが怪しいところです。保持能力は1行に1つずつ直せます。種族とオーラ色は自動判別できないので選んでください。'));
+          (checkN2 ? '要確認は' + checkN2 + '件です。赤く光っている行だけ確かめれば大丈夫です。候補ボタンで直すか、直接書き換えてください。'
+                   : '読み取りは安定しています。名前・総合力・種族だけ確かめてください。') +
+          '種族は自動判別できないので選んでください。'));
       }
       var nameInput = textInput(initial.name, '個体の名前');
       if (isOcr && ocrInitial.nameWarn) nameInput.classList.add('field-warn');
       sheet.appendChild(formRow('名前', nameInput));
+      if (isOcr) {
+        var nameCand2 = nameCandidateRow(ocrInitial.nameCandidates, nameInput);
+        if (nameCand2) sheet.appendChild(nameCand2);
+      }
       var powerInput = el('input');
       powerInput.type = 'number';
       powerInput.inputMode = 'numeric';
@@ -1527,11 +1591,62 @@
       }
       cols2.appendChild(formRow('星数', starSel));
       sheet.appendChild(cols2);
-      var abilitiesInput = el('textarea');
-      abilitiesInput.rows = 6;
-      abilitiesInput.placeholder = '保持能力を1行に1つずつ入力';
-      abilitiesInput.value = (initial.abilities || []).join('\n');
-      sheet.appendChild(formRow('保持能力一覧', abilitiesInput));
+      // OCR確認時は保持能力を1行ずつ出し、怪しい行は候補ボタンで直せるようにする
+      var abilityItems = (isOcr && ocrInitial.abilityDetails && ocrInitial.abilityDetails.length)
+        ? ocrInitial.abilityDetails.map(function (a) { return clone(a); })
+        : null;
+      var abilitiesInput = null;
+      if (abilityItems) {
+        var abilityRoot = el('div', 'secret-editor');
+        var drawAbilities = function () {
+          abilityRoot.innerHTML = '';
+          abilityItems.forEach(function (item, ai) {
+            var row = el('div', 'secret-row ability-row' + (item.flagged ? ' flagged' : ''));
+            var input = textInput(item.name, '保持能力名');
+            input.addEventListener('input', function () { item.name = input.value; });
+            row.appendChild(input);
+            var del = el('button', 'del-btn', '✕');
+            del.type = 'button';
+            del.title = 'この能力を削除';
+            del.addEventListener('click', function () { abilityItems.splice(ai, 1); drawAbilities(); });
+            row.appendChild(del);
+            if (item.flagged) {
+              var candRow = el('div', 'candidate-row');
+              candRow.appendChild(el('span', null,
+                '⚠ 読み取りが怪しい' + (item.ocrRaw ? '（OCR: ' + item.ocrRaw + '）' : '')));
+              (item.candidates || []).forEach(function (cand) {
+                var isCurrent = cand.name === item.name;
+                var b = el('button', 'candidate-btn' + (isCurrent ? ' current' : ''),
+                  isCurrent ? '✓ ' + cand.name + '（このまま）' : cand.name);
+                b.type = 'button';
+                b.addEventListener('click', function () {
+                  item.name = cand.name;
+                  item.flagged = false;
+                  drawAbilities();
+                });
+                candRow.appendChild(b);
+              });
+              row.appendChild(candRow);
+            }
+            abilityRoot.appendChild(row);
+          });
+          var addBtn = el('button', 'btn small add-secret-btn', '＋能力を追加');
+          addBtn.type = 'button';
+          addBtn.addEventListener('click', function () {
+            abilityItems.push({ name: '' });
+            drawAbilities();
+          });
+          abilityRoot.appendChild(addBtn);
+        };
+        drawAbilities();
+        sheet.appendChild(formRow('保持能力一覧', abilityRoot));
+      } else {
+        abilitiesInput = el('textarea');
+        abilitiesInput.rows = 6;
+        abilitiesInput.placeholder = '保持能力を1行に1つずつ入力';
+        abilitiesInput.value = (initial.abilities || []).join('\n');
+        sheet.appendChild(formRow('保持能力一覧', abilitiesInput));
+      }
       var editor = secretEditor([
         { title: '本人の秘伝', secrets: initial.hiden },
         { title: '伝授元1体目', nameEditable: true, name: initial.sources[0].name, species: initial.sources[0].species, photo: initial.sources[0].photo, secrets: initial.sources[0].hiden },
@@ -1564,7 +1679,7 @@
           id: existing ? existing.id : uid(),
           name: name, species: speciesSel.value, color: colorRadio.value, kind: kindRadio.value,
           lordName: lordNameInput.value.trim(), stars: Number(starSel.value),
-          abilities: abilitiesInput.value.split('\n'),
+          abilities: abilityItems ? abilityItems.map(function (a) { return a.name; }) : abilitiesInput.value.split('\n'),
           hiden: sections[0].secrets,
           sources: [
             { name: sections[1].name.trim(), species: sections[1].species, photo: sections[1].photo, hiden: sections[1].secrets },
@@ -1802,7 +1917,12 @@
     var abilityDict = buildAbilityDictionary();
     var imageResults = [];
     var abilities = [];
-    var abilityFlagged = 0;
+    var auraColors = [];
+    function cleanName(text) {
+      return String(text || '').replace(/\s/g, '')
+        .replace(/^[^0-9A-Za-z\u3040-\u30ff\u4e00-\u9fff]+/, '')
+        .replace(/[^0-9A-Za-z\u3040-\u30ff\u4e00-\u9fff]+$/, '');
+    }
     var abilityImages = 0;
     var totalCards = 0, doneCards = 0;
     var prepared = [];
@@ -1827,8 +1947,11 @@
         sections: [], headerName: '', headerPower: null, powerRaw: ''
       };
       if (p.det.layout === 'detail') {
-        res.headerName = (await ocrCrop(OCR.cropRegionForOcr(p.img, 55, 406, 330, 458, 'white', 3), 7)).replace(/\s/g, '');
-        var powRaw = await ocrCrop(OCR.cropRegionForOcr(p.img, 130, 808, 340, 862, 'white', 3), 7, '0123456789,');
+        // 白文字は反転グレースケールの方が濁点・先頭の数字が潰れない
+        res.headerName = cleanName(await ocrCrop(OCR.cropRegionForOcr(p.img, 55, 406, 330, 458, 'grayinv', 3), 7));
+        var aura = OCR.auraColorOf(p.img);
+        if (aura) auraColors.push(aura);
+        var powRaw = await ocrCrop(OCR.cropRegionForOcr(p.img, 130, 808, 340, 862, 'grayinv', 3), 7, '0123456789,');
         res.powerRaw = powRaw;
         var m = powRaw.replace(/,/g, '').match(/\d{4,6}/);
         res.headerPower = m ? parseInt(m[0], 10) : null;
@@ -1842,8 +1965,9 @@
         while (bandQueue.length && card.y0 > bandQueue[0].y1) {
           var band = bandQueue.shift();
           var s = p.img.width / 921;
-          var bandName = (await ocrCrop(
-            OCR.cropRegionForOcr(p.img, 188, band.y0 / s, 520, band.y1 / s, 'white', 4), 7)).replace(/\s/g, '');
+          // 本人の帯は名前の開始位置が伝授元より左。切り出し開始を合わせないと先頭が欠ける
+          var bandName = cleanName(await ocrCrop(
+            OCR.cropRegionForOcr(p.img, band.hasSourceLabel ? 192 : 168, band.y0 / s, 520, band.y1 / s, 'grayinv', 3), 7));
           cur = {
             bandName: bandName, isSource: band.hasSourceLabel, secrets: [],
             icon: p.det.layout === 'list' ? bandIconDataUrl(p.img, band) : null
@@ -1852,10 +1976,13 @@
         }
         var cat = OCR.categoryGroupOf(p.img, card);
         var stars = OCR.starsOf(p.img, card);
+        if (stars.pattern === '???' && cat === '不明') continue; // タイトル帯など
         var best = null;
-        var stricts = [true, false];
-        for (var si = 0; si < stricts.length; si++) {
-          var raw = await ocrCrop(OCR.cropCardForOcr(p.img, card, cat, stricts[si]), 6);
+        var variants = ['strict', 'loose', 'gray'];
+        for (var si = 0; si < variants.length; si++) {
+          // 3回目は読みが怪しいときだけ(グレースケールで零距離・回避・ハムが読める)
+          if (variants[si] === 'gray' && best && best.score >= 0.92 && !best.flags.tie) break;
+          var raw = await ocrCrop(OCR.cropCardForOcr(p.img, card, cat, variants[si]), 6);
           var sec = OCR.secretFromOcr(raw, cat, stars, dict);
           if (!best || sec.score > best.score) best = sec;
           if (best.score >= 0.99) break;
@@ -1875,13 +2002,15 @@
           var acard = p.abilityCards[ai];
           var araw = await ocrCrop(OCR.cropAbilityForOcr(p.img, acard), 6);
           var matched = OCR.matchAbility(araw, acard.tier, abilityDict);
+          if (matched.flagged || matched.score < 0.75) {
+            var araw2 = await ocrCrop(OCR.cropAbilityForOcr(p.img, acard, 'gray'), 6);
+            var matched2 = OCR.matchAbility(araw2, acard.tier, abilityDict);
+            if (matched2.score > matched.score) matched = matched2;
+          }
           doneCards++;
           onProgress(0.12 + 0.85 * (totalCards ? doneCards / totalCards : 1),
             '読み取り中… ' + (i + 1) + '/' + prepared.length + '枚目（能力 ' + doneCards + '/' + totalCards + '）');
-          if (matched.name) {
-            if (matched.flagged) abilityFlagged++;
-            pageAbilities.push(matched.name);
-          }
+          if (matched.name) pageAbilities.push(matched);
         }
         abilities = OCR.mergeAbilities(abilities, pageAbilities,
           abilityDict.map(function (a) { return a.name; }));
@@ -1923,24 +2052,55 @@
     if (!isLord && abilityImages) {
       warnings.push('能力タブのスクリーンショットは秘伝記録では使いませんでした（ロード秘伝のスクショ登録で読み取れます）。');
     }
+    var abilityFlagged = abilities.filter(function (a) { return a.flagged; }).length;
     if (abilityFlagged) {
       warnings.push('保持能力のうち' + abilityFlagged + '件は読み取りが怪しいので、確認画面で確かめてください。');
     }
     var ownLord = assembled.selfSecrets.filter(function (sec) {
       return sec.category === 'ロード';
     })[0];
+    var colorVote = '';
+    if (auraColors.length) {
+      var colorCounts = {};
+      auraColors.forEach(function (c) { colorCounts[c] = (colorCounts[c] || 0) + 1; });
+      colorVote = Object.keys(colorCounts).sort(function (a, b) {
+        return colorCounts[b] - colorCounts[a];
+      })[0];
+    }
+    var nameVariants = (assembled.nameVariants || []).filter(Boolean);
+    // 登録済みの個体名・伝授元名と一致する読みがあればそちらを採用する
+    // (バフィ/バパフィのように読みが割れたときの決め手になる)
+    var knownNames = [];
+    state.individuals.concat(state.lords).forEach(function (ind) {
+      if (ind.name) knownNames.push(ind.name);
+      (ind.sources || []).forEach(function (src) { if (src.name) knownNames.push(src.name); });
+    });
+    var snappedName = nameVariants.filter(function (v) {
+      return knownNames.indexOf(v) >= 0;
+    })[0];
+    if (snappedName) assembled.name = snappedName;
+    assembled.sources.forEach(function (src) {
+      var snappedSrc = (src.nameVariants || []).filter(function (v) {
+        return knownNames.indexOf(v) >= 0;
+      })[0];
+      if (snappedSrc) src.name = snappedSrc;
+    });
+    var nameWarn = !assembled.name ||
+      nameVariants.some(function (v) { return v !== assembled.name; });
     return {
-      name: assembled.name, species: '', color: '',
+      name: assembled.name, species: '', color: colorVote,
       kind: isLord ? 'ロード' : kind,
       lordName: ownLord ? ownLord.name : '',
       stars: ownLord ? ownLord.stars : 1,
-      abilities: abilities,
+      abilities: abilities.map(function (a) { return a.name; }),
+      abilityDetails: abilities,
       totalPower: assembled.totalPower, memo: '', photo: assembled.icon || null,
       hiden: assembled.selfSecrets,
       sources: assembled.sources.map(function (src) {
         return { name: src.name, photo: src.icon || null, hiden: src.secrets };
       }),
-      warnings: warnings, nameWarn: true, powerWarn: powerWarn, speciesHint: speciesHint
+      warnings: warnings, nameWarn: nameWarn, nameCandidates: nameVariants,
+      powerWarn: powerWarn, speciesHint: speciesHint
     };
   }
 

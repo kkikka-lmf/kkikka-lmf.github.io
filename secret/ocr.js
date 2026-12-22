@@ -14,33 +14,48 @@
   }
   function isCream(c) { return c[0] > 240 && c[1] > 232 && c[2] > 190 && c[2] < 235 && c[0] - c[2] > 15; }
 
-  // カード列の候補レイアウト(幅921基準)。詳細画面と秘伝一覧で列位置が違う
+  // カード列の候補レイアウト(幅921基準)。詳細画面と秘伝一覧で列位置が違う。
+  // 秘伝一覧の本人セクションだけカードが一回り大きく左に寄っている(list-self)。
+  // これを取り違えると星の位置・文字の切り出し・カード検出が全部ずれる。
   var LAYOUTS = [
     { name: 'detail', cols: [[44, 300], [312, 568], [580, 836]], pitch: 111.5 },
-    { name: 'list', cols: [[140, 360], [372, 592], [604, 824]], pitch: 91.5 }
+    { name: 'list', cols: [[140, 360], [372, 592], [604, 824]], pitch: 91.5 },
+    { name: 'list-self', cols: [[118, 352], [364, 598], [610, 842]], pitch: 97 }
   ];
 
   function starsOf(img, card) {
     var cx = (card.x0 + card.x1) / 2, w = card.x1 - card.x0, h = card.y1 - card.y0;
-    var y = Math.round(card.y1 - h * 0.10);
-    var out = [];
-    [-0.145, 0, 0.145].forEach(function (dx) {
-      var yr = 0, pk = 0, gy = 0;
-      for (var yy = y - 6; yy < y + 6; yy++) for (var xx = Math.round(cx + dx * w) - 8; xx < cx + dx * w + 8; xx++) {
-        var c = px(img, xx, yy), r = c[0], g = c[1], b = c[2];
-        if (r > 200 && g > 150 && g < 220 && b < 110) yr++;                    // 黄
-        else if (r > 235 && g > 70 && g < 160 && b > 140) pk++;                 // ピンク
-        else if (Math.abs(r - g) < 18 && Math.abs(g - b) < 18 && r > 140 && r < 225) gy++; // 灰
-      }
-      out.push(yr > 65 && yr >= pk ? 'Y' : pk > 25 ? 'P' : gy > 10 ? '.' : '?');
+    var valid = ['Y..', 'YY.', 'YYY', 'PYY', 'PPY', 'PPP'];
+    // カード矩形の高さ・幅が少しずれても読めるよう、星の行と間隔を少し探して
+    // 実在する並び(Y..〜PPP)になる位置を採用する
+    var best = null;
+    [0.05, 0.08, 0.11, 0.14].forEach(function (fy) {
+      var y = Math.round(card.y1 - h * fy);
+      [0.115, 0.13, 0.145].forEach(function (fx) {
+        var out = [], strength = 0;
+        [-fx, 0, fx].forEach(function (dx) {
+          var yr = 0, pk = 0, gy = 0;
+          for (var yy = y - 6; yy < y + 6; yy++) for (var xx = Math.round(cx + dx * w) - 8; xx < cx + dx * w + 8; xx++) {
+            var c = px(img, xx, yy), r = c[0], g = c[1], b = c[2];
+            if (r > 200 && g > 155 && g < 225 && b < 110 && r - g < 80) yr++;        // 黄(ボスモンの橙地と区別)
+            else if (r > 235 && g > 70 && g < 160 && b > 140) pk++;                 // ピンク
+            else if (Math.abs(r - g) < 18 && Math.abs(g - b) < 18 && r > 140 && r < 225) gy++; // 灰
+          }
+          var ch = yr > 45 && yr >= pk ? 'Y' : pk > 25 && pk > yr ? 'P' : gy > 10 ? '.' : '?';
+          out.push(ch);
+          strength += Math.min(ch === 'Y' ? yr : ch === 'P' ? pk : gy, 220);
+        });
+        var pattern = out.join('');
+        var score = (valid.indexOf(pattern) >= 0 ? 1000 : 0) + strength -
+          out.filter(function (c) { return c === '?'; }).length * 120;
+        if (!best || score > best.score) best = { pattern: pattern, score: score };
+      });
     });
-    var Y = out.filter(function (c) { return c === 'Y'; }).length;
-    var P = out.filter(function (c) { return c === 'P'; }).length;
-    var pattern = out.join('');
+    var Y = best.pattern.split('').filter(function (c) { return c === 'Y'; }).length;
+    var P = best.pattern.split('').filter(function (c) { return c === 'P'; }).length;
     // 実測対応: Y..=1, YY.=2, YYY=3, PYY=4, PPY=5, PPP=6
     var rank = P ? P + 3 : Y;
-    var valid = ['Y..', 'YY.', 'YYY', 'PYY', 'PPY', 'PPP'];
-    return { pattern: pattern, rank: rank, ambiguous: valid.indexOf(pattern) < 0 };
+    return { pattern: best.pattern, rank: rank, ambiguous: valid.indexOf(best.pattern) < 0, strength: best.score };
   }
 
   // カテゴリ色判定: カード上部帯の平均色 → HSV分類
@@ -63,7 +78,10 @@
       h *= 60; if (h < 0) h += 360;
     }
     var sat = d / mx2;
-    if (b > r + 25 && b > g + 10) return sat > 0.45 ? 'ノーブル' : 'ステータス';
+    // ロードは濃い赤(技のピンク・ボスモンの橙より緑成分がずっと少ない)
+    if (r > 200 && g < 135 && r - g > 90) return 'ロード';
+    // モン類は紫(b>r>g)。ステータスの水色はg>r、ノーブルは濃い青
+    if (b > r + 25 && b > g + 10) return r > g + 20 ? 'モン類' : sat > 0.45 ? 'ノーブル' : 'ステータス';
     if (g > r + 15 && g > b + 15) return h > 130 ? '称号' : '適性';
     if (r > b + 40 && g > b + 20 && r > g + 25) return 'ボスモン/ソロモン';
     if (r > b + 25 && g > b + 25) return 'ノラモン';
@@ -73,7 +91,7 @@
   }
 
   function detectCards(img) {
-    var W = img.width, s = W / 921, best = null;
+    var W = img.width, s = W / 921, results = [];
     LAYOUTS.forEach(function (lay) {
       var cols = lay.cols.map(function (c) { return [Math.round(c[0] * s), Math.round(c[1] * s)]; });
       var cards = [], partials = [];
@@ -98,7 +116,7 @@
         }
       });
       // 格子補完: 星が読めた強い行をセクションに分け、期待ピッチで欠けたセルだけ補う
-      var strong = cards.filter(function (c) { var st = starsOf(img, c); return !st.pattern.includes('?') && st.rank > 0; });
+      var strong = cards.filter(function (c) { var st = starsOf(img, c); return !st.ambiguous && st.rank > 0; });
       if (strong.length >= 3) {
         var pitch = lay.pitch * s;
         var heights = strong.map(function (c) { return c.y1 - c.y0; }).sort(function (a, b) { return a - b; });
@@ -119,13 +137,13 @@
               var n = 0, tot = 0;
               for (var y = cell.y0; y <= cell.y1; y += 3) for (var x = a; x < b; x += 3) { tot++; if (!isCream(px(img, x, y))) n++; }
               var st = starsOf(img, cell);
-              if (n / tot > 0.45 || (!st.pattern.includes('?') && st.rank > 0)) cards.push(cell);
+              if (n / tot > 0.45 || (!st.ambiguous && st.rank > 0)) cards.push(cell);
             });
           }
         });
       }
       cards.sort(function (p, q) { return (Math.round(p.y0 / 40) - Math.round(q.y0 / 40)) || p.x0 - q.x0; });
-      var quality = cards.filter(function (c) { var st = starsOf(img, c); return !st.pattern.includes('?') && st.rank > 0; }).length;
+      var quality = cards.filter(function (c) { var st = starsOf(img, c); return !st.ambiguous && st.rank > 0; }).length;
       // 見切れ判定: 最後の完全な行より下に、途切れたカード帯があるか
       var lastY1 = cards.length ? Math.max.apply(null, cards.map(function (c) { return c.y1; })) : 0;
       var firstY0 = cards.length ? Math.min.apply(null, cards.map(function (c) { return c.y0; })) : img.height;
@@ -137,11 +155,55 @@
         return bottomPartials.filter(function (q) { return q.x0 !== p.x0 && Math.abs(q.y0 - p.y0) < 5 * s; }).length >= 1;
       });
       var partialTop = partials.some(function (p) { return p.y1 < firstY0 + 10 * s && p.y1 > img.height * 0.08; });
-      if (!best || quality > best.quality) {
-        best = { layout: lay.name, cards: cards, quality: quality, partialBottom: partialBottom, partialTop: partialTop };
-      }
+      results.push({ layout: lay.name, cards: cards, quality: quality, partialBottom: partialBottom, partialTop: partialTop });
     });
-    return best;
+    // 1枚の中に本人セクション(list-self)と伝授元セクション(list)が混ざるため、
+    // レイアウトごとの検出を重ねて、同じカードは星が読めた方を残す
+    var merged = [];
+    results.forEach(function (res) {
+      res.cards.forEach(function (card) {
+        var st = starsOf(img, card);
+        card.starOk = !st.ambiguous && st.rank > 0;
+        card.starStrength = st.strength || 0;
+        card.layoutQuality = res.quality;
+      });
+    });
+    // 詳細画面か秘伝一覧かは、星が読めたカード数で決めて片方だけ使う
+    // (もう片方のレイアウトでも偶然カードらしく見える帯を拾ってしまうため)
+    var detailQ = 0, listQ = 0;
+    results.forEach(function (res) {
+      if (res.layout === 'detail') detailQ = Math.max(detailQ, res.quality);
+      else listQ = Math.max(listQ, res.quality);
+    });
+    var useLayout = listQ >= 6 && listQ > detailQ ? 'list'
+      : detailQ >= 6 && detailQ >= listQ ? 'detail' : null;
+    var all = [];
+    results.forEach(function (res) {
+      if (useLayout === 'list' && res.layout === 'detail') return;
+      if (useLayout === 'detail' && res.layout !== 'detail') return;
+      all = all.concat(res.cards);
+    });
+    all.sort(function (a, b) {
+      return (b.starOk - a.starOk) || (b.starStrength - a.starStrength) || ((a.inferred ? 1 : 0) - (b.inferred ? 1 : 0)) ||
+        (b.layoutQuality - a.layoutQuality);
+    });
+    all.forEach(function (card) {
+      var cx = (card.x0 + card.x1) / 2, cy = (card.y0 + card.y1) / 2;
+      var dup = merged.some(function (m) {
+        return Math.abs((m.x0 + m.x1) / 2 - cx) < 55 * s && Math.abs((m.y0 + m.y1) / 2 - cy) < 45 * s;
+      });
+      if (!dup) merged.push(card);
+    });
+    merged.sort(function (p, q) { return (Math.round(p.y0 / 40) - Math.round(q.y0 / 40)) || p.x0 - q.x0; });
+    var isList = merged.some(function (c) { return c.layout.indexOf('list') === 0 && c.starOk; });
+    var main = results.slice().sort(function (a, b) { return b.quality - a.quality; })[0];
+    return {
+      layout: isList ? 'list' : 'detail',
+      cards: merged,
+      quality: merged.filter(function (c) { return c.starOk; }).length,
+      partialBottom: main ? main.partialBottom : false,
+      partialTop: main ? main.partialTop : false
+    };
   }
 
   // 伝授元/本人の名前帯(濃い茶色の横帯)を検出する
@@ -210,31 +272,55 @@
     return { topRatio: thumbTop / H, bottomRatio: thumbBottom / H };
   }
 
-  // OCR用切り出し: カード中央(透かし左上と星下部を除く)を2倍拡大・二値化
-  function cropCardForOcr(img, card, catGroup, strict) {
+  // OCR用切り出し: カード中央(透かし左上と星下部を除く)を2倍拡大
+  // variant: true/'strict'=濃い二値化, false/'loose'=緩い二値化, 'gray'=グレースケール
+  // (二値化で潰れる濁点や細い画はgrayの方が読めることがある)
+  function cropCardForOcr(img, card, catGroup, variant) {
     var w = card.x1 - card.x0, h = card.y1 - card.y0;
     var x0 = Math.round(card.x0 + w * 0.16), x1 = Math.round(card.x1 - w * 0.04);
     var y0 = Math.round(card.y0 + h * 0.22), y1 = Math.round(card.y1 - h * 0.20);
+    if (variant === 'gray') {
+      return valueCrop(img, x0, y0, x1, y1, 2, function (r, g, b) {
+        var lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+        return catGroup === 'ノーブル' ? 255 - lum : lum;
+      });
+    }
+    var strict = variant === true || variant === 'strict';
     return binarizeCrop(img, x0, y0, x1, y1, 2, function (r, g, b) {
       if (catGroup === 'ノーブル') return r > 235 && g > 235 && b > 235;
       return strict ? (r < 130 && g < 110 && b < 90) : (r < 175 && g < 150 && b < 125);
     });
   }
-  // 任意矩形の切り出し。mode: 'white'=白文字, 'dark'=濃文字。座標は幅921基準
+  // 任意矩形の切り出し。座標は幅921基準
+  // mode: 'white'=白文字の二値化, 'dark'=濃文字の二値化,
+  //       'grayinv'=白文字を反転グレースケール(濁点・小さい数字が潰れにくい), 'gray'=濃文字
   function cropRegionForOcr(img, rx0, ry0, rx1, ry1, mode, scale) {
     var s = img.width / 921;
-    return binarizeCrop(img, Math.round(rx0 * s), Math.round(ry0 * s), Math.round(rx1 * s), Math.round(ry1 * s), scale || 3,
+    var x0 = Math.round(rx0 * s), y0 = Math.round(ry0 * s);
+    var x1 = Math.round(rx1 * s), y1 = Math.round(ry1 * s);
+    if (mode === 'grayinv' || mode === 'gray') {
+      return valueCrop(img, x0, y0, x1, y1, scale || 3, function (r, g, b) {
+        var lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+        return mode === 'grayinv' ? 255 - lum : lum;
+      });
+    }
+    return binarizeCrop(img, x0, y0, x1, y1, scale || 3,
       function (r, g, b) {
         return mode === 'white' ? (r > 220 && g > 220 && b > 200) : (r < 140 && g < 120 && b < 100);
       });
   }
   function binarizeCrop(img, x0, y0, x1, y1, scale, isInk) {
+    return valueCrop(img, x0, y0, x1, y1, scale, function (r, g, b) {
+      return isInk(r, g, b) ? 0 : 255;
+    });
+  }
+  function valueCrop(img, x0, y0, x1, y1, scale, valueOf) {
     var cw = Math.max(1, x1 - x0), ch = Math.max(1, y1 - y0);
     var out = { width: cw * scale + 40, height: ch * scale + 40, data: new Uint8ClampedArray((cw * scale + 40) * (ch * scale + 40) * 4) };
     out.data.fill(255);
     for (var y = 0; y < ch; y++) for (var x = 0; x < cw; x++) {
       var c = px(img, x0 + x, y0 + y);
-      var v = isInk(c[0], c[1], c[2]) ? 0 : 255;
+      var v = valueOf(c[0], c[1], c[2]);
       for (var dy = 0; dy < scale; dy++) for (var dx = 0; dx < scale; dx++) {
         var i = ((y * scale + dy + 20) * out.width + (x * scale + dx + 20)) * 4;
         out.data[i] = out.data[i + 1] = out.data[i + 2] = v; out.data[i + 3] = 255;
@@ -261,7 +347,7 @@
   var GROUP_CATEGORIES = {
     'ステータス': ['ステータス'], '適性': ['適性'], '技': ['技'], 'ノラモン': ['ノラモン'],
     'ボスモン/ソロモン': ['ボスモン', 'ソロモン'], 'ノーブル': ['ノーブル'], '称号': ['称号'],
-    'モン類': ['モン類'], '大会/EXトレ': ['大会', 'EXトレ', 'ロード']
+    'モン類': ['モン類'], 'ロード': ['ロード'], '大会/EXトレ': ['大会', 'EXトレ']
   };
   function matchDictionary(ocrText, catGroup, dict) {
     var t = norm(ocrText);
@@ -269,12 +355,22 @@
     var scored = dict.map(function (d) {
       var dn = norm(d.name);
       var score = t.length ? 1 - lev(t, dn) / Math.max(t.length, dn.length, 1) : 0;
+      // OCR結果の中に辞書名がそのまま含まれていれば強い証拠
+      // (グレースケール読みで前後にゴミが付いても拾える)
+      if (dn.length >= 2 && t.indexOf(dn) >= 0) {
+        score = Math.max(score, 0.96 - Math.min(0.1, (t.length - dn.length) * 0.02));
+      }
+      // 実測の誤読パターン: 「零」は霊/富/堆/夫に、「煌」は糧/燈に、「遠」は適/台に化ける。
+      // 本物の中/近/遠・冥などは正しく読めることが多いので、化けた形のときだけ寄せる
+      if (/^[霊富堆夫受]距離/.test(t) && dn.indexOf('零距離') === 0) score += 0.09;
+      if (/^六英雄杯[糧燈]/.test(t) && dn === '六英雄杯煌') score += 0.09;
+      if (/^[適台]距離技/.test(t) && dn.indexOf('遠距離技') === 0) score += 0.05;
       if (allowed) score += allowed.indexOf(d.category) >= 0 ? 0.04 : -0.06;
       return { name: d.name, category: d.category, score: Math.max(0, Math.min(1, score)) };
     }).sort(function (a, b) { return b.score - a.score; });
-    // 同名の重複を除いて上位3件
+    // 同名の重複を除いて上位5件(零/近/中/遠距離適性のような同点候補を全部出すため)
     var seen = {}, top = [];
-    for (var i = 0; i < scored.length && top.length < 3; i++) {
+    for (var i = 0; i < scored.length && top.length < 5; i++) {
       if (seen[scored[i].name]) continue;
       seen[scored[i].name] = 1; top.push(scored[i]);
     }
@@ -301,13 +397,16 @@
     if (nobleHint && (category === 'ノーブル' || best.score < 0.2)) { name = 'ノーブル'; category = 'ノーブル'; }
     if (category === 'ノーブル') name = 'ノーブル';
     var tie = top.length > 1 && top[1].score >= best.score - 0.02 && top[1].name !== best.name && best.score < 0.99;
+    // 2位と大差で勝っている読み(回避・幻霊など)は、スコアが低くても警告しない
+    var margin = top.length > 1 ? best.score - top[1].score : 1;
+    var lowScore = best.score < 0.45 || (best.score < 0.62 && margin < 0.25);
     return {
       name: name, category: category, stars: stars.rank || 1,
       ocrRaw: String(ocrText || '').trim(), score: best.score,
       candidates: top,
       flags: {
         // ノーブルは色判定が確実なので名前スコアでは警告しない
-        lowScore: category !== 'ノーブル' && best.score < 0.62,
+        lowScore: category !== 'ノーブル' && lowScore,
         tie: category !== 'ノーブル' && !!tie,
         starAmbiguous: !!stars.ambiguous || !stars.rank
       }
@@ -397,14 +496,15 @@
   //                 sections: [{bandName, isSource, secrets: [...]}]}]  (sectionsは上から順、帯なし先頭分はbandName=null)
   function assemble(imageResults) {
     var warnings = [];
-    var self = { name: '', secrets: [], icon: null };
-    var sources = []; // [{name, secrets}]
+    var self = { name: '', nameVariants: [], secrets: [], icon: null };
+    var sources = []; // [{name, nameVariants, secrets}]
     var lastSection = null; // 続き画像の先頭(帯なし)が属するセクション
-    var headerName = '', headerPower = null;
+    var headerNames = [], headerPowers = [];
 
     imageResults.forEach(function (res, idx) {
-      if (res.headerName && !headerName) headerName = res.headerName;
-      if (res.headerPower && !headerPower) headerPower = res.headerPower;
+      // 名前・総合力は複数枚に出るので、後で多数決する(1枚目の誤読を引きずらない)
+      if (res.headerName) headerNames.push(res.headerName);
+      if (res.headerPower) headerPowers.push(res.headerPower);
       if (res.partialBottom) {
         warnings.push((idx + 1) + '枚目の下端で秘伝カードが見切れているようです。下にスクロールしてもう1枚撮ると確実です。');
       }
@@ -425,7 +525,7 @@
           }
         } else if (!sec.isSource) {
           target = self;
-          if (sec.bandName && !self.name) self.name = sec.bandName;
+          if (sec.bandName) self.nameVariants.push(sec.bandName);
         } else {
           // 伝授元: 同じ画像内の別の帯とは別体。名前の近さを優先し、
           // 名前が読めないときだけ秘伝の並びの近さで寄せる
@@ -445,11 +545,11 @@
               warnings.push('伝授元が3体分以上見つかりました。確認画面で整理してください。');
               found = sources[sources.length - 1];
             } else {
-              found = { name: sec.bandName || '', secrets: [], icon: null };
+              found = { name: sec.bandName || '', nameVariants: [], secrets: [], icon: null };
               sources.push(found);
             }
           }
-          if (sec.bandName && !found.name) found.name = sec.bandName;
+          if (sec.bandName) found.nameVariants.push(sec.bandName);
           found.lastImage = idx;
           target = found;
         }
@@ -459,14 +559,56 @@
       });
     });
 
+    // 多数決: 同票なら長い方(先頭の1文字が落ちた読みより完全な方)を採る
+    function voteName(variants, weight) {
+      var counts = {};
+      variants.forEach(function (v, i) {
+        if (!v) return;
+        counts[v] = (counts[v] || 0) + (weight ? weight(i) : 1);
+      });
+      var best = '', bestScore = -1;
+      Object.keys(counts).forEach(function (v) {
+        var score = counts[v] * 100 + v.length;
+        if (score > bestScore) { bestScore = score; best = v; }
+      });
+      return best;
+    }
+    // 総合力: 5桁の読みを優先して多数決(先頭の数字が落ちた4桁に引っ張られない)
+    function votePower(powers) {
+      var five = powers.filter(function (p) { return String(p).length >= 5; });
+      var pool = five.length ? five : powers;
+      var counts = {};
+      pool.forEach(function (p) { counts[p] = (counts[p] || 0) + 1; });
+      var best = null, bestCount = -1;
+      Object.keys(counts).forEach(function (p) {
+        if (counts[p] > bestCount) { bestCount = counts[p]; best = Number(p); }
+      });
+      return best;
+    }
+    // 秘伝はゲーム画面のカテゴリ順に並べ直す(重なり照合で順番が崩れることがある)
+    var CAT_ORDER = ['ステータス', '適性', '技', '称号', '大会', 'ノラモン', 'ボスモン', 'モン類', 'EXトレ', 'ソロモン', 'ロード', 'ノーブル'];
+    function sortSecrets(list) {
+      return list.map(function (sec, i) { return { sec: sec, i: i }; })
+        .sort(function (a, b) {
+          var ra = CAT_ORDER.indexOf(a.sec.category), rb = CAT_ORDER.indexOf(b.sec.category);
+          return ((ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb)) || (a.i - b.i);
+        }).map(function (x) { return x.sec; });
+    }
+    var selfName = voteName(headerNames.concat(self.nameVariants),
+      function (i) { return i < headerNames.length ? 2 : 1; });
     return {
-      name: headerName || self.name || '',
-      totalPower: headerPower,
-      selfSecrets: self.secrets,
+      name: selfName,
+      nameVariants: headerNames.concat(self.nameVariants),
+      totalPower: votePower(headerPowers),
+      powerVariants: headerPowers,
+      selfSecrets: sortSecrets(self.secrets),
       icon: self.icon || null,
       sources: [0, 1].map(function (i) {
-        return sources[i] ? { name: sources[i].name || '', secrets: sources[i].secrets, icon: sources[i].icon || null }
-                           : { name: '', secrets: [], icon: null };
+        return sources[i] ? {
+          name: voteName(sources[i].nameVariants) || sources[i].name || '',
+          nameVariants: sources[i].nameVariants,
+          secrets: sortSecrets(sources[i].secrets), icon: sources[i].icon || null
+        } : { name: '', secrets: [], icon: null };
       }),
       warnings: warnings.filter(function (w, i) { return warnings.indexOf(w) === i; })
     };
@@ -550,10 +692,15 @@
     });
     return cards;
   }
-  function cropAbilityForOcr(img, card) {
+  function cropAbilityForOcr(img, card, variant) {
     var s = img.width / 921;
     var x0 = Math.round(card.x0 + 108 * s), x1 = Math.round(card.x1 - 8 * s);
     var y0 = Math.round(card.y0 + 16 * s), y1 = Math.round(card.y1 - 14 * s);
+    if (variant === 'gray') {
+      return valueCrop(img, x0, y0, x1, y1, 2, function (r, g, b) {
+        return Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+      });
+    }
     return binarizeCrop(img, x0, y0, x1, y1, 2, function (r, g, b) {
       return r < 150 && g < 125 && b < 100;
     });
@@ -564,40 +711,79 @@
     var scored = (dict || []).map(function (d) {
       var dn = norm(d.name);
       var score = t.length ? 1 - lev(t, dn) / Math.max(t.length, dn.length, 1) : 0;
+      if (dn.length >= 3 && t.indexOf(dn) >= 0) score = Math.max(score, 0.95);
       if (tier) score += d.tier === tier ? 0.05 : -0.05;
       return { name: d.name, tier: d.tier, score: Math.max(0, Math.min(1, score)) };
     }).sort(function (a, b) { return b.score - a.score; });
     var best = scored[0];
+    var candidates = scored.slice(0, 3);
+    var raw = String(ocrText || '').replace(/\s+/g, '').trim();
     if (!best || best.score < 0.45) {
-      var raw = String(ocrText || '').replace(/\s+/g, '').trim();
-      return { name: raw, score: best ? best.score : 0, flagged: true };
+      return { name: raw, score: best ? best.score : 0, flagged: true, candidates: candidates, ocrRaw: raw };
     }
-    return { name: best.name, score: best.score, flagged: best.score < 0.55 };
+    var margin = scored.length > 1 ? best.score - scored[1].score : 1;
+    return {
+      name: best.name, score: best.score, candidates: candidates, ocrRaw: raw,
+      flagged: best.score < 0.55 && margin < 0.2
+    };
   }
   // 重なり撮影の能力リストを並びで照合してつなぐ。
   // 同じ位置で読みが割れたら、辞書にある名前を優先する（誤読の生テキストを残さない）
   function mergeAbilities(a, b, knownNames) {
-    a = (a || []).filter(Boolean);
-    b = (b || []).filter(Boolean);
+    // 要素は名前文字列でも {name, score, flagged, candidates} でもよい
+    function toObj(x) { return typeof x === 'string' ? { name: x } : x; }
+    a = (a || []).filter(Boolean).map(toObj).filter(function (x) { return x.name; });
+    b = (b || []).filter(Boolean).map(toObj).filter(function (x) { return x.name; });
     if (!a.length) return b.slice();
     if (!b.length) return a.slice();
     var known = {};
     (knownNames || []).forEach(function (n) { known[norm(n)] = 1; });
     function pick(x, y) {
-      if (norm(x) === norm(y)) return x;
-      if (known[norm(x)] && !known[norm(y)]) return x;
-      if (known[norm(y)] && !known[norm(x)]) return y;
-      return x;
+      if (norm(x.name) === norm(y.name)) return (y.score || 0) > (x.score || 0) ? y : x;
+      if (known[norm(x.name)] && !known[norm(y.name)]) return x;
+      if (known[norm(y.name)] && !known[norm(x.name)]) return y;
+      return (y.score || 0) > (x.score || 0) ? y : x;
     }
-    var pairs = alignLists(
-      a.map(function (n) { return { name: n }; }),
-      b.map(function (n) { return { name: n }; }));
+    var pairs = alignLists(a, b);
     var out = [];
     pairs.forEach(function (pr) {
-      var name = pr.a && pr.b ? pick(pr.a.name, pr.b.name) : (pr.a || pr.b).name;
-      if (name && !out.some(function (x) { return norm(x) === norm(name); })) out.push(name);
+      var item = pr.a && pr.b ? pick(pr.a, pr.b) : (pr.a || pr.b);
+      if (item && item.name && !out.some(function (x) { return norm(x.name) === norm(item.name); })) out.push(item);
     });
     return out;
+  }
+
+  // 詳細画面の名前左の丸アイコンからオーラ色を推定する(幅921基準で中心(29,432)付近)
+  // 自信が持てないときは '' を返して確認画面で選んでもらう
+  function auraColorOf(img) {
+    var s = img.width / 921;
+    var cx = 29 * s, cy = 432 * s, r = 13 * s;
+    var buckets = { '赤': 0, '青': 0, '黄': 0, '緑': 0, '白': 0, '黒': 0 };
+    var tot = 0;
+    for (var y = Math.round(cy - r); y <= cy + r; y++) for (var x = Math.round(cx - r); x <= cx + r; x++) {
+      if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > r * r) continue;
+      var c = px(img, x, y), R = c[0], G = c[1], B = c[2];
+      var mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+      // 背景の茶色帯は除く
+      if (R > 55 && R < 140 && G > 30 && G < 95 && B < 60 && R > G + 15) continue;
+      tot++;
+      if (mx - mn < 28) {
+        if (mx > 205) buckets['白']++;
+        else if (mx < 75) buckets['黒']++;
+        continue;
+      }
+      if (R > G + 45 && R > B + 45 && G > 130) buckets['黄']++;
+      else if (R > G + 40 && R > B + 40) buckets['赤']++;
+      else if (G > R + 30 && G > B + 20) buckets['緑']++;
+      else if (B > R + 25 && B >= G) buckets['青']++;
+      else if (R > 180 && G > 150 && B < 110) buckets['黄']++;
+    }
+    if (!tot) return '';
+    var best = '', bestN = 0;
+    Object.keys(buckets).forEach(function (k) {
+      if (buckets[k] > bestN) { bestN = buckets[k]; best = k; }
+    });
+    return bestN / tot > 0.32 ? best : '';
   }
 
   global.SecretOCR = {
@@ -607,7 +793,7 @@
     cropCardForOcr: cropCardForOcr, cropRegionForOcr: cropRegionForOcr,
     matchDictionary: matchDictionary, secretFromOcr: secretFromOcr,
     mergeSecretLists: mergeSecretLists, detectAbilityCards: detectAbilityCards,
-    cropAbilityForOcr: cropAbilityForOcr, matchAbility: matchAbility, mergeAbilities: mergeAbilities, listSimilarity: listSimilarity, shouldSkip: shouldSkip, assemble: assemble, norm: norm
+    cropAbilityForOcr: cropAbilityForOcr, matchAbility: matchAbility, mergeAbilities: mergeAbilities, auraColorOf: auraColorOf, listSimilarity: listSimilarity, shouldSkip: shouldSkip, assemble: assemble, norm: norm
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.SecretOCR;
 })(typeof window !== 'undefined' ? window : globalThis);

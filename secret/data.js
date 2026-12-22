@@ -368,6 +368,42 @@
  {
   "name": "高貴なる創造",
   "category": "ノーブル"
+ },
+ {
+  "name": "創造",
+  "category": "モン類"
+ },
+ {
+  "name": "怪物",
+  "category": "モン類"
+ },
+ {
+  "name": "無機",
+  "category": "モン類"
+ },
+ {
+  "name": "零距離技（白）",
+  "category": "技"
+ },
+ {
+  "name": "零距離技（黄）",
+  "category": "技"
+ },
+ {
+  "name": "零距離技（緑）",
+  "category": "技"
+ },
+ {
+  "name": "近距離技（緑）",
+  "category": "技"
+ },
+ {
+  "name": "中距離技（青）",
+  "category": "技"
+ },
+ {
+  "name": "中距離技（緑）",
+  "category": "技"
  }
 ];
   // 既知の閃き能力（保持能力）辞書。tier: foil=緑枠, ii=黄枠, i=青枠
