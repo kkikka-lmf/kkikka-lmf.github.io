@@ -223,13 +223,36 @@ if (typeof module !== 'undefined' && module.exports) {
 if (typeof document !== 'undefined') {
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
-const COLOR_HEX = ['#e53935', '#1e88e5', '#f9a825', '#43a047', '#ffffff', '#212121'];
+const COLOR_HEX = ['#e5484d', '#3e8ef7', '#f5c518', '#30a46c', '#f4f4f5', '#26262b'];
+const ICON_FILE = { 'ガリ':'gali','ヒノトリ':'hinotori','メタルナー':'metalner','ユグドラシル':'yggdrasil','ザン':'zan','モッチー':'mocchi','ゲル':'gel','ウンディーネ':'undine','プラント':'plant','シンリュウ':'shinryu','アーク':'arc','ピクシー':'pixie','ドラゴン':'dragon','デュラハン':'dullahan','スエゾー':'suezo','ネンドロ':'nendoro','ナーガ':'naga','ケンタウロス':'centaur','ディノ':'dino','ライガー':'liger','ハム':'hamu','グジラ':'gujira','キュービ':'kyubi','アローヘッド':'arrowhead','ジョーカー':'joker','ワーム':'worm','カワズモー':'kawazumo','キジン':'kijin','ゴースト':'ghost','ヘンガー':'henger','ゴーレム':'golem','ニャー':'nyaa','モノリス':'monolith','イルミネ':'illumine' };
 const IMPL_ENTRIES = D.implemented.map(([sp, color, type]) => ({ sp, color, type }));
 const LS_HAND = 'lmfCompat.hand.v1';
 const LS_SETTINGS = 'lmfCompat.settings.v1';
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function spName(i) { return esc(SP[i]) + (i === ZAN ? '<span class="est">推定（下限値）</span>' : ''); }
+function iconHTML(i, size) {
+  return `<img class="sp-icon icon-${size}" src="icons/${ICON_FILE[SP[i]]}.jpg" alt="${esc(SP[i])}" loading="lazy">`;
+}
+function spWithIcon(i, size, cls) {
+  return `<span class="species-inline${cls ? ' ' + cls : ''}">${iconHTML(i, size)}<span class="sp-name">${spName(i)}</span></span>`;
+}
+function rankBadgeHTML(i, withSuffix) {
+  const cls = i === 0 ? ' rank-1' : i === 1 ? ' rank-2' : i === 2 ? ' rank-3' : '';
+  return `<span class="rank-badge${cls}">${i + 1}${withSuffix ? '位' : ''}</span>`;
+}
+function barHTML(value, max) {
+  const color = value >= 38 ? '#e5484d' : value >= 34 ? '#f76b15' : value >= 30 ? '#e5a100'
+    : value >= 25 ? '#46a758' : '#8b8d98';
+  const width = Math.max(0, Math.min(100, value / (max || 51) * 100));
+  return `<span class="compat-bar"><span style="width:${width}%;background:${color}"></span></span>`;
+}
+function trioHTML(unit, labels) {
+  const cells = [[labels[0], unit.p, true], [labels[1], unit.g1, false], [labels[2], unit.g2, false]];
+  return '<div class="trio">' + cells.map(([label, sp, isParent]) =>
+    `<div class="trio-cell${isParent ? ' is-parent' : ''}"><span class="trio-label">${label}</span>${iconHTML(sp, 40)}<span class="trio-name">${spName(sp)}</span></div>`
+  ).join('') + '</div>';
+}
 function spOption(i) { return SP[i] + (i === ZAN ? '（推定（下限値））' : ''); }
 function dot(colorIdx) { return `<span class="dot" style="background:${COLOR_HEX[colorIdx]}"></span>`; }
 
@@ -292,28 +315,44 @@ function filterRowHTML(scope, kind, selected) {
   const names = isColor ? D.colors : D.types;
   const label = isColor ? 'オーラ色' : '種別';
   const allLabel = isColor ? '全色' : '全種別';
-  let html = `<div class="chip-row"><span class="chip-label">${label}</span>`;
-  html += `<button type="button" class="chip${selected.length === values.length ? ' is-on' : ''}" data-action="filter" data-scope="${scope}" data-kind="${kind}" data-value="-1">${allLabel}</button>`;
+  let html = `<div class="filter-group"><div class="chip-label">${label}</div><div class="chip-row">`;
+  html += `<button type="button" class="chip chip-all${selected.length === values.length ? ' is-on' : ''}" data-action="filter" data-scope="${scope}" data-kind="${kind}" data-value="-1">${allLabel}</button>`;
   for (const v of values) {
-    html += `<button type="button" class="chip${selected.includes(v) ? ' is-on' : ''}" data-action="filter" data-scope="${scope}" data-kind="${kind}" data-value="${v}">${isColor ? dot(v) : ''}${names[v]}</button>`;
+    html += `<button type="button" class="chip chip-filter${selected.includes(v) ? ' is-on' : ''}" data-action="filter" data-scope="${scope}" data-kind="${kind}" data-value="${v}">${isColor ? dot(v) : ''}${names[v]}</button>`;
   }
-  return html + '</div>';
+  return html + '</div></div>';
 }
 function slotHTML(scope, slot, label, showFilters) {
-  let html = `<div class="slot-card"><div class="slot-head"><span class="slot-name">${label}</span>`;
-  html += `<label>種族固定 <select data-fixed-scope="${scope}">`;
+  const hasCondition = slot.fixed >= 0
+    || (showFilters && (slot.colors.length < ALL_COLORS.length || slot.types.length < ALL_TYPES.length));
+  let html = `<div class="slot-card${hasCondition ? ' has-condition' : ' is-unspecified'}${slot.fixed >= 0 ? ' is-fixed' : ''}">`;
+  html += '<div class="slot-head">';
+  if (slot.fixed >= 0) {
+    html += `<div class="slot-visual">${iconHTML(slot.fixed, 36)}</div>`;
+  } else {
+    html += '<div class="slot-visual"><span class="slot-plus" aria-hidden="true">＋</span><span class="slot-none">指定なし</span></div>';
+  }
+  html += `<div class="slot-main"><div class="slot-title-row"><span class="slot-name">${label}</span>`;
+  if (slot.fixed >= 0) html += `<span class="slot-fixed-name">${spName(slot.fixed)}</span>`;
+  if (slot.fixed >= 0) html += `<button type="button" class="chip chip-clear" data-action="clear-fixed" data-scope="${scope}">× 解除</button>`;
+  html += '</div>';
+  html += `<label class="slot-select-label"><span>種族固定</span><select data-fixed-scope="${scope}" aria-label="${label}の種族固定">`;
   html += `<option value="-1"${slot.fixed < 0 ? ' selected' : ''}>指定なし</option>`;
   for (const i of ALL_SPECIES) {
     html += `<option value="${i}"${slot.fixed === i ? ' selected' : ''}>${esc(spOption(i))}</option>`;
   }
-  html += '</select></label>';
-  if (slot.fixed >= 0) html += `<button type="button" class="chip" data-action="clear-fixed" data-scope="${scope}">× 解除</button>`;
-  html += '</div>';
+  html += '</select></label></div></div>';
   if (showFilters) {
     html += filterRowHTML(scope, 'type', slot.types);
     html += filterRowHTML(scope, 'color', slot.colors);
   }
   return html + '</div>';
+}
+function slotsGridHTML(leftHTML, rightHTML, leftTitle, rightTitle) {
+  return `<div class="slots-grid">
+    <div class="slots-col"><div class="side-title">${leftTitle}</div>${leftHTML}</div>
+    <div class="slots-col"><div class="side-title">${rightTitle}</div>${rightHTML}</div>
+  </div>`;
 }
 function commonSelection(slots, kind) {
   const key = kind === 'color' ? 'colors' : 'types';
@@ -345,7 +384,7 @@ function slotsNote(slots, showFilters) {
       parts.push(bits.join('／'));
     }
   }
-  return parts.length ? '（' + parts.join('／') + '）' : '';
+  return parts.length ? parts.join('／') : '';
 }
 function bonusHTML(scope, b) {
   const rows = [
@@ -369,16 +408,16 @@ function bonusHTML(scope, b) {
 function renderBonus() {
   for (const el of $$('[data-bonus-ui]')) el.innerHTML = bonusHTML('shared', state.sharedBonus);
   const total = bonusValue(state.sharedBonus);
-  for (const el of $$('[data-bonus-note]')) el.textContent = total ? `（+${fmt(total)}）` : '';
+  for (const el of $$('[data-bonus-note]')) el.textContent = total ? `ボーナス+${fmt(total)}` : '';
   $('#lord-bonus-ui').innerHTML = bonusHTML('lord', state.lordBonus);
   const lt = bonusValue(state.lordBonus);
-  $('#lord-bonus-note').textContent = lt ? `（+${fmt(lt)}）` : '';
+  $('#lord-bonus-note').textContent = lt ? `ボーナス+${fmt(lt)}` : '';
   $('#lord-bonus-hint').textContent = `汎用検索のボーナス +${fmt(total)} と合わせて全体値に加算します。`;
 }
 function zanHTML() {
-  return `<div class="chip-row">
-    <button type="button" class="chip${state.zanExclude ? ' is-on' : ''}" data-action="zan" data-value="exclude">判定から外す</button>
-    <button type="button" class="chip${!state.zanExclude ? ' is-on' : ''}" data-action="zan" data-value="include">判定に入れる</button>
+  return `<div class="segmented seg-ring zan-seg">
+    <button type="button" class="${state.zanExclude ? 'is-active' : ''}" data-action="zan" data-value="exclude">判定から外す</button>
+    <button type="button" class="${!state.zanExclude ? 'is-active' : ''}" data-action="zan" data-value="include">判定に入れる</button>
     </div><p class="hint">外している間もザンの相性値は表示しますが、最低値・平均・順位・王冠到達数・不足分はザン以外で判定します。ザンだけ選んだ場合はザンの値で判定します。</p>`;
 }
 function renderZan() {
@@ -390,11 +429,15 @@ function symbolHTML(v, half) {
   return `<span class="symbol${s === '王冠' ? ' crown' : ''}">${s === '王冠' ? '♛ 王冠' : s}</span>`;
 }
 function familySideHTML(labels, unit, child) {
+  const title = labels[0] === '父' ? '父親側' : labels[0] === '母' ? '母親側' : '';
   const val = fn => child >= 0 ? `<span class="val">${fn()}</span>` : '';
   return `<div class="side">
-    <div><span class="who">${labels[0]}</span> <span class="sp">${spName(unit.p)}</span>${val(() => fmt(compat(child, unit.p)))}</div>
-    <div><span class="who">${labels[1]}</span> <span class="sp">${spName(unit.g1)}</span>${val(() => '+' + fmt(gpContribution(child, unit.p, unit.g1)))}</div>
-    <div><span class="who">${labels[2]}</span> <span class="sp">${spName(unit.g2)}</span>${val(() => '+' + fmt(gpContribution(child, unit.p, unit.g2)))}</div>
+    ${title ? `<div class="side-title">${title}</div>` : ''}
+    <div class="parent-panel"><span class="who">${labels[0]}</span>${iconHTML(unit.p, 36)}<span class="sp parent-name">${spName(unit.p)}</span>${val(() => fmt(compat(child, unit.p)))}</div>
+    <div class="gp-list">
+      <div class="gp-row"><span class="who">${labels[1]}</span>${iconHTML(unit.g1, 28)}<span class="sp gp-name">${spName(unit.g1)}</span>${val(() => '+' + fmt(gpContribution(child, unit.p, unit.g1)))}</div>
+      <div class="gp-row"><span class="who">${labels[2]}</span>${iconHTML(unit.g2, 28)}<span class="sp gp-name">${spName(unit.g2)}</span>${val(() => '+' + fmt(gpContribution(child, unit.p, unit.g2)))}</div>
+    </div>
   </div>`;
 }
 function emptyHTML(msg) { return `<div class="empty">${msg}</div>`; }
@@ -409,11 +452,16 @@ function entriesForMode(mode) {
 function renderSearch() {
   const s = state.search;
   $('#search-child').value = String(s.child);
+  const childIcon = $('#search-child-icon');
+  childIcon.src = `icons/${ICON_FILE[SP[s.child]]}.jpg`;
+  childIcon.alt = SP[s.child];
   setSegmented('search-mode', 'mode', s.mode);
   const showFilters = s.mode !== 'all';
   $('#search-bulk').innerHTML = showFilters ? bulkHTML('search-bulk', s.slots) : '';
-  $('#search-slots').innerHTML = s.slots.map((slot, i) =>
-    slotHTML('search-slot-' + i, slot, SEARCH_LABELS[i], showFilters)).join('');
+  $('#search-slots').innerHTML = slotsGridHTML(
+    [0, 1, 2].map(i => slotHTML('search-slot-' + i, s.slots[i], SEARCH_LABELS[i], showFilters)).join(''),
+    [3, 4, 5].map(i => slotHTML('search-slot-' + i, s.slots[i], SEARCH_LABELS[i], showFilters)).join(''),
+    '父親側', '母親側');
   $('#search-slots-note').textContent = slotsNote(s.slots, showFilters);
 
   const bonus = bonusValue(state.sharedBonus);
@@ -449,7 +497,7 @@ function renderSearch() {
   }
   $('#search-results').innerHTML = results.map((r, i) => `
     <div class="card">
-      <div class="card-top"><span class="rank">${i + 1}位</span>
+      <div class="card-top">${rankBadgeHTML(i, true)}
         <span class="score">${fmt(r.total)}</span>${symbolHTML(r.total, false)}
         <span class="card-sub">父母相性 ${fmt(r.parentsCompat)}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</span></div>
       <div class="family">
@@ -472,6 +520,9 @@ function sortRows(rows) {
 function renderRanking() {
   const r = state.ranking;
   $('#ranking-base').value = String(r.base);
+  const baseIcon = $('#ranking-base-icon');
+  baseIcon.src = `icons/${ICON_FILE[SP[r.base]]}.jpg`;
+  baseIcon.alt = SP[r.base];
   setSegmented('ranking-direction', 'dir', r.dir);
   setSegmented('ranking-target', 'target', r.target);
   setSegmented('ranking-order', 'order', r.order);
@@ -488,10 +539,12 @@ function renderRanking() {
   const rows = sortRows(pool.map(sp => ({
     sp, value: r.dir === 'child' ? compat(r.base, sp) : compat(sp, r.base),
   })));
-  $('#ranking-results').innerHTML = rows.map((row, i) => `
+  $('#ranking-results').innerHTML = '<div class="rank-list">' + rows.map((row, i) => `
     <button type="button" class="rank-row${row.sp === r.selected ? ' is-selected' : ''}" data-action="rank-select" data-sp="${row.sp}">
-      <span class="rank">${i + 1}</span><span class="sp">${spName(row.sp)}</span><span class="v">${fmt(row.value)}</span>
-    </button>`).join('');
+      ${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
+      <span class="rank-main"><span class="sp">${spName(row.sp)}</span>${barHTML(row.value)}</span>
+      <span class="rank-value"><span class="v">${fmt(row.value)}</span><span class="unit">相性</span></span>
+    </button>`).join('') + '</div>';
   renderRankingSub(pool);
 }
 function renderRankingSub(pool) {
@@ -526,28 +579,35 @@ function renderRankingSub(pool) {
   }
   sortRows(rows);
   const titles = { gp: '祖父母候補（加算値順）', parent: '親候補（合計順、タップでその親の祖父母候補へ）', other: 'もう片方の親候補（合計順）' };
+  const subMax = r.subMode === 'gp' ? 51 : 92;
+  const subUnit = r.subMode === 'gp' ? '加算' : '合計';
   el.innerHTML = `<div class="sub-section">
-    <div class="section-title">育成：${spName(base)}／選択：${spName(sel)}</div>
-    <div class="segmented" id="ranking-submode">
+    <div class="section-title rank-sub-title"><span>育成：</span>${spWithIcon(base, 36)}<span>／選択：</span>${spWithIcon(sel, 36)}</div>
+    <div class="segmented seg-gold" id="ranking-submode">
       <button type="button" data-action="rank-submode" data-mode="gp" class="${r.subMode === 'gp' ? 'is-active' : ''}">親→祖父母</button>
       <button type="button" data-action="rank-submode" data-mode="parent" class="${r.subMode === 'parent' ? 'is-active' : ''}">祖父母→親</button>
       <button type="button" data-action="rank-submode" data-mode="other" class="${r.subMode === 'other' ? 'is-active' : ''}">もう片方の親</button>
     </div>
     <p class="hint">${titles[r.subMode]}</p>
-    ${rows.map((row, i) => row.tappable
-      ? `<button type="button" class="rank-row" data-action="rank-parent" data-sp="${row.sp}">
-           <span class="rank">${i + 1}</span><span class="sp">${spName(row.sp)}<br><span class="detail">${row.detail}</span></span><span class="v">${fmt(row.value)}</span></button>`
-      : `<div class="rank-row"><span class="rank">${i + 1}</span><span class="sp">${spName(row.sp)}<br><span class="detail">${row.detail}</span></span><span class="v">${fmt(row.value)}</span></div>`
-    ).join('')}
+    <div class="rank-list">${rows.map((row, i) => {
+      const inner = `${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
+        <span class="rank-main"><span class="sp">${spName(row.sp)}</span><span class="detail">${row.detail}</span>${barHTML(row.value, subMax)}</span>
+        <span class="rank-value"><span class="v">${fmt(row.value)}</span><span class="unit">${subUnit}</span></span>`;
+      return row.tappable
+        ? `<button type="button" class="rank-row" data-action="rank-parent" data-sp="${row.sp}">${inner}</button>`
+        : `<div class="rank-row">${inner}</div>`;
+    }).join('')}</div>
   </div>`;
 }
 
 /* ---- タイラント ---- */
 function tyrantSelectHTML(idx, label) {
   const val = state.tyrant.species[idx];
-  let html = `<div class="slot-card"><div class="slot-head"><span class="slot-name">${label}</span><select data-tyrant-slot="${idx}">`;
+  let html = `<div class="slot-card has-condition is-fixed"><div class="slot-head"><div class="slot-visual">${iconHTML(val, 36)}</div>`;
+  html += `<div class="slot-main"><div class="slot-title-row"><span class="slot-name">${label}</span><span class="slot-fixed-name">${spName(val)}</span></div>`;
+  html += `<label class="slot-select-label"><span>種族</span><select data-tyrant-slot="${idx}" aria-label="${label}の種族">`;
   for (const i of ALL_SPECIES) html += `<option value="${i}"${i === val ? ' selected' : ''}>${esc(spOption(i))}</option>`;
-  return html + '</select></div></div>';
+  return html + '</select></label></div></div></div>';
 }
 function renderTyrant() {
   const t = state.tyrant;
@@ -555,9 +615,10 @@ function renderTyrant() {
   $('#tyrant-side').hidden = t.ver !== 'single';
   setSegmented('tyrant-side', 'side', t.side);
   if (t.ver === 'both') {
-    $('#tyrant-slots').innerHTML =
-      '<div class="class-label">父側</div>' + [0, 1, 2].map(i => tyrantSelectHTML(i, SIDE_LABELS_F[i])).join('') +
-      '<div class="class-label">母側</div>' + [3, 4, 5].map(i => tyrantSelectHTML(i, SIDE_LABELS_M[i])).join('');
+    $('#tyrant-slots').innerHTML = slotsGridHTML(
+      [0, 1, 2].map(i => tyrantSelectHTML(i, SIDE_LABELS_F[i])).join(''),
+      [3, 4, 5].map(i => tyrantSelectHTML(i, SIDE_LABELS_M[i])).join(''),
+      '父親側', '母親側');
   } else {
     const base = t.side === 'f' ? 0 : 3;
     const labels = t.side === 'f' ? SIDE_LABELS_F : SIDE_LABELS_M;
@@ -581,39 +642,42 @@ function renderTyrant() {
   }).sort((a, b) => b.value - a.value || a.sp - b.sp);
   $('#tyrant-results').innerHTML =
     `<p class="hint">${t.ver === 'both' ? '子血統ランキング（全体値）' : '子血統ランキング（片親表示：112＋片側＋ボーナス）'}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</p>` +
-    rows.map((row, i) => `
-      <div class="rank-row"><span class="rank">${i + 1}</span>
-        <span class="sp">${spName(row.sp)}<br><span class="detail">${row.detail}</span></span>
-        ${symbolHTML(row.value, t.ver === 'single')}<span class="v">${fmt(row.value)}</span></div>`).join('');
+    '<div class="rank-list">' + rows.map((row, i) => `
+      <div class="rank-row">${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
+        <span class="rank-main"><span class="sp">${spName(row.sp)}</span><span class="detail">${row.detail}</span></span>
+        <span class="rank-value"><span class="v">${fmt(row.value)}</span>${symbolHTML(row.value, t.ver === 'single')}</span></div>`).join('') + '</div>';
 }
 
 /* ---- 汎用検索 ---- */
 function renderGeneralPicker() {
   const g = state.general;
   const selected = [...g.children];
-  $('#general-child-count').textContent = `（${selected.length}/34種選択中）`;
-  let html = `<div class="chip-row">
-    <button type="button" class="chip${selected.length === 34 ? ' is-on' : ''}" data-action="child-all">全選択</button>`;
+  $('#general-child-count').textContent = `${selected.length}/34種選択中`;
+  let html = '<div class="class-grid">';
+  html += `<button type="button" class="class-btn${selected.length === 34 ? ' is-on' : selected.length ? ' is-partial' : ''}" data-action="child-all"><span class="class-name">全選択</span><span class="class-count">${selected.length}/34種</span></button>`;
   for (const cls of D.classes) {
     const idxs = cls.species.map(s => SP_IDX[s]);
     const count = idxs.filter(i => g.children.has(i)).length;
-    html += `<button type="button" class="chip${count === idxs.length ? ' is-on' : ''}" data-action="child-class" data-class="${esc(cls.name)}">${esc(cls.name)} ${count}/${idxs.length}</button>`;
+    html += `<button type="button" class="class-btn${count === idxs.length ? ' is-on' : count ? ' is-partial' : ''}" data-action="child-class" data-class="${esc(cls.name)}"><span class="class-name">${esc(cls.name)}</span><span class="class-count">${count}/${idxs.length}種</span></button>`;
   }
   html += '</div>';
   for (const cls of D.classes) {
     html += `<div class="class-label">${esc(cls.name)}</div><div class="child-grid">`;
     for (const s of cls.species) {
       const i = SP_IDX[s];
-      html += `<button type="button" class="chip${g.children.has(i) ? ' is-on' : ''}" data-action="child-toggle" data-sp="${i}">${spName(i)}</button>`;
+      html += `<button type="button" class="species-cell${g.children.has(i) ? ' is-on' : ''}" data-action="child-toggle" data-sp="${i}">${iconHTML(i, 32)}<span class="cell-name">${spName(i)}</span></button>`;
     }
     html += '</div>';
   }
   $('#general-child-picker').innerHTML = html;
 }
-function valueChipsHTML(children, valueOf, reachAt) {
+function valueChipsHTML(children, valueOf, reachAt, half, judged) {
+  const judgeSet = judged && judged.length ? judged : children;
+  const minValue = Math.min(...judgeSet.map(c => valueOf(c)));
   return '<div class="value-chips">' + children.map(c => {
     const v = valueOf(c);
-    return `<span class="value-chip${v >= reachAt ? ' reach' : ''}">${spName(c)}<b>${fmt(v)}</b></span>`;
+    const isMin = judgeSet.includes(c) && v === minValue;
+    return `<span class="value-chip${v >= reachAt ? ' reach' : ''}${isMin ? ' is-min' : ''}">${iconHTML(c, 24)}<span class="chip-sp">${spName(c)}</span><b>${fmt(v)}</b><span class="chip-rank">${rankSymbol(v, half)}</span>${isMin ? '<span class="min-label">最低</span>' : ''}</span>`;
   }).join('') + '</div>';
 }
 function renderGeneral() {
@@ -628,10 +692,10 @@ function renderGeneral() {
   if (g.ver === 'single') {
     slotsHtml = g.slotsA.map((slot, i) => slotHTML('general-a-' + i, slot, SIDE_LABELS_SINGLE[i], true)).join('');
   } else {
-    slotsHtml = '<div class="class-label">父側</div>' +
-      g.slotsA.map((slot, i) => slotHTML('general-a-' + i, slot, SIDE_LABELS_F[i], true)).join('') +
-      '<div class="class-label">母側</div>' +
-      g.slotsB.map((slot, i) => slotHTML('general-b-' + i, slot, SIDE_LABELS_M[i], true)).join('');
+    slotsHtml = slotsGridHTML(
+      g.slotsA.map((slot, i) => slotHTML('general-a-' + i, slot, SIDE_LABELS_F[i], true)).join(''),
+      g.slotsB.map((slot, i) => slotHTML('general-b-' + i, slot, SIDE_LABELS_M[i], true)).join(''),
+      '父親側', '母親側');
   }
   $('#general-slots').innerHTML = slotsHtml;
   $('#general-slots-note').textContent = slotsNote(activeSlots, true);
@@ -661,11 +725,11 @@ function renderGeneral() {
       '<p class="hint">片親表示（112＋片側＋ボーナス）。カードをタップすると、その組み合わせをノーブル側に固定してロード側で王冠を狙う画面が開きます。</p>' +
       results.map((r, i) => `
       <div class="card tappable" data-action="general-card" data-index="${i}" role="button" tabindex="0">
-        <div class="card-top"><span class="rank">${i + 1}位</span>
-          <span class="card-sub">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, true)}
+        <div class="card-top">${rankBadgeHTML(i, true)}
+          <span class="score-label">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, true)}
           <span class="card-sub">平均 ${fmt(r.avg)}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</span></div>
-        <div class="card-sub">親 ${spName(r.p)}／祖父 ${spName(r.g1)}／祖母 ${spName(r.g2)}</div>
-        ${valueChipsHTML(selected, c => 112 + sideScore(c, r.p, r.g1, r.g2) + bonus, 330)}
+        ${trioHTML(r, SIDE_LABELS_SINGLE)}
+        ${valueChipsHTML(selected, c => 112 + sideScore(c, r.p, r.g1, r.g2) + bonus, 330, true, judged)}
       </div>`).join('');
   } else {
     const parentsFixed = g.slotsA[0].fixed >= 0 || g.slotsB[0].fixed >= 0;
@@ -675,11 +739,11 @@ function renderGeneral() {
       `<p class="hint">全体値（224＋両側＋父母相性＋ボーナス）${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</p>` +
       results.map((r, i) => `
       <div class="card">
-        <div class="card-top"><span class="rank">${i + 1}位</span>
-          <span class="card-sub">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, false)}
+        <div class="card-top">${rankBadgeHTML(i, true)}
+          <span class="score-label">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, false)}
           <span class="card-sub">平均 ${fmt(r.avg)}／父母相性 ${fmt(r.parentsCompat)}</span></div>
         ${valueChipsHTML(selected, c => 224 + sideScore(c, r.f.p, r.f.g1, r.f.g2)
-          + sideScore(c, r.m.p, r.m.g1, r.m.g2) + r.parentsCompat + bonus, 660)}
+          + sideScore(c, r.m.p, r.m.g1, r.m.g2) + r.parentsCompat + bonus, 660, false, judged)}
         <div class="family">
           ${familySideHTML(SIDE_LABELS_F, r.f, -1)}
           ${familySideHTML(SIDE_LABELS_M, r.m, -1)}
@@ -698,8 +762,8 @@ function renderLord() {
   const selected = fixed.children;
   const judged = judgedChildren(selected, state.zanExclude);
   $('#lord-fixed').innerHTML =
-    `<strong>ノーブル側（固定）</strong>：親 ${spName(fixed.p)}／祖父 ${spName(fixed.g1)}／祖母 ${spName(fixed.g2)}<br>` +
-    `<span class="card-sub">子血統：${selected.map(c => spName(c)).join('、')}</span>`;
+    '<div class="note-title">ノーブル側（固定）</div>' + trioHTML(fixed, SIDE_LABELS_SINGLE) +
+    `<div class="lord-children"><span class="card-sub">子血統：</span>${selected.map(c => spWithIcon(c, 24)).join('')}</div>`;
   $('#lord-bulk').innerHTML = bulkHTML('lord-bulk', state.lordSlots);
   $('#lord-slots').innerHTML = state.lordSlots.map((slot, i) =>
     slotHTML('lord-slot-' + i, slot, SIDE_LABELS_SINGLE[i], true)).join('');
@@ -721,37 +785,42 @@ function renderLord() {
       : `あと${fmt(shortage)}で全血統王冠（追加の共通III×${Math.ceil(shortage / 12.5)}個分）`;
     return `
     <div class="card">
-      <div class="card-top"><span class="rank">${i + 1}位</span>
-        <span class="card-sub">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, false)}
+      <div class="card-top">${rankBadgeHTML(i, true)}
+        <span class="score-label">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, false)}
         <span class="card-sub">平均 ${fmt(r.avg)}／王冠到達 ${r.reach}/${judged.length}血統</span></div>
       <div class="card-sub">${shortageText}／父母相性 ${fmt(r.parentsCompat)}（ノーブル側=${r.nobleIsFather ? '父' : '母'}）</div>
-      <div class="card-sub">ロード側：親 ${spName(r.p)}／祖父 ${spName(r.g1)}／祖母 ${spName(r.g2)}</div>
+      ${trioHTML(r, SIDE_LABELS_SINGLE)}
       ${valueChipsHTML(selected, c => 224 + sideScore(c, fixed.p, fixed.g1, fixed.g2)
-        + sideScore(c, r.p, r.g1, r.g2) + r.parentsCompat + bonusTotal, 660)}
+        + sideScore(c, r.p, r.g1, r.g2) + r.parentsCompat + bonusTotal, 660, false, judged)}
     </div>`;
   }).join('');
 }
 state.lordSlots = makeSlots(3);
 
 /* ---- 手持ち登録 ---- */
+function updateHandTabCount() {
+  $('#hand-tab-count').textContent = `${state.hand.length}件`;
+}
 function renderHand() {
-  $('#hand-count').textContent = `（${state.hand.length}件登録中）`;
+  updateHandTabCount();
+  $('#hand-count').textContent = `${state.hand.length}件登録中`;
   $('#hand-colors').innerHTML = D.colors.map((name, c) => {
     const count = state.hand.filter(e => e.color === c).length;
-    return `<button type="button" class="chip${state.handColor === c ? ' is-on' : ''}" data-action="hand-color" data-color="${c}">${dot(c)}${name} ${count}</button>`;
+    return `<button type="button" class="hand-color${state.handColor === c ? ' is-on' : ''}" data-action="hand-color" data-color="${c}"><span class="hand-color-top">${dot(c)}${name}</span><span class="hand-color-count">${count}件</span></button>`;
   }).join('');
   let html = '';
   for (const cls of D.classes) {
-    html += `<div class="class-label">${esc(cls.name)}</div>`;
+    html += `<div class="class-label">${esc(cls.name)}</div><div class="hand-list">`;
     for (const s of cls.species) {
       const sp = SP_IDX[s];
-      html += `<div class="hand-species"><span class="sp">${spName(sp)}</span>`;
+      html += `<div class="hand-species">${iconHTML(sp, 36)}<span class="sp">${spName(sp)}</span><span class="hand-types">`;
       for (const t of ALL_TYPES) {
         const on = handHas(sp, state.handColor, t);
-        html += `<button type="button" class="chip${on ? ' is-on' : ''}" data-action="hand-toggle" data-sp="${sp}" data-type="${t}">${D.types[t]}</button>`;
+        html += `<button type="button" class="hand-type${on ? ' is-on' : ''}" data-action="hand-toggle" data-sp="${sp}" data-type="${t}">${on ? '✓ ' : ''}${D.types[t]}</button>`;
       }
-      html += '</div>';
+      html += '</span></div>';
     }
+    html += '</div>';
   }
   $('#hand-grid').innerHTML = html;
 }
@@ -1003,6 +1072,7 @@ function populateSpeciesSelect(id, value) {
 }
 loadHand();
 loadSettings();
+updateHandTabCount();
 populateSpeciesSelect('#search-child', state.search.child);
 populateSpeciesSelect('#ranking-base', state.ranking.base);
 renderBonus();

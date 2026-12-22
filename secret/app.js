@@ -265,6 +265,63 @@
     if (text != null) e.textContent = text;
     return e;
   }
+  var SPECIES_ICONS = {
+    'ガリ': 'gali', 'ヒノトリ': 'hinotori', 'メタルナー': 'metalner', 'ユグドラシル': 'yggdrasil',
+    'ザン': 'zan', 'モッチー': 'mocchi', 'ゲル': 'gel', 'ウンディーネ': 'undine', 'プラント': 'plant',
+    'シンリュウ': 'shinryu', 'アーク': 'arc', 'ピクシー': 'pixie', 'ドラゴン': 'dragon',
+    'デュラハン': 'dullahan', 'スエゾー': 'suezo', 'ネンドロ': 'nendoro', 'ナーガ': 'naga',
+    'ケンタウロス': 'centaur', 'ディノ': 'dino', 'ライガー': 'liger', 'ハム': 'hamu',
+    'グジラ': 'gujira', 'キュービ': 'kyubi', 'アローヘッド': 'arrowhead', 'ジョーカー': 'joker',
+    'ワーム': 'worm', 'カワズモー': 'kawazumo', 'キジン': 'kijin', 'ゴースト': 'ghost',
+    'ヘンガー': 'henger', 'ゴーレム': 'golem', 'ニャー': 'nyaa', 'モノリス': 'monolith',
+    'イルミネ': 'illumine'
+  };
+  var AURA_COLORS = {
+    '赤': ['#e5484d', '#fff'], '青': ['#3e7bfa', '#fff'], '黄': ['#e8b93c', '#3a2c05'],
+    '緑': ['#3fae6a', '#fff'], '白': ['#e8e6df', '#44403a'], '黒': ['#2a2a33', '#f2f0e9']
+  };
+  function speciesIcon(species, cls) {
+    var file = SPECIES_ICONS[species];
+    if (!file) return null;
+    var img = el('img', cls || '');
+    img.src = 'icons/' + file + '.jpg';
+    img.alt = species;
+    img.loading = 'lazy';
+    return img;
+  }
+  function auraChip(color) {
+    if (!color) return null;
+    var chip = el('span', 'aura-chip', color);
+    var c = AURA_COLORS[color];
+    if (c) { chip.style.background = c[0]; chip.style.color = c[1]; }
+    return chip;
+  }
+  // 血統列「親＝祖父×祖母」。伝授元種族がデータにある場合だけ出す
+  function lineageEl(ind) {
+    var srcSpecies = (ind.sources || []).map(function (s) { return s.species; });
+    if (!srcSpecies.some(function (s) { return !!s; })) return null;
+    var parent = speciesIcon(ind.species);
+    if (!parent) return null;
+    var wrap = el('span', 'lineage');
+    wrap.appendChild(parent);
+    wrap.appendChild(el('span', 'lineage-sep', '＝'));
+    srcSpecies.forEach(function (sp, i) {
+      if (i > 0) wrap.appendChild(el('span', 'lineage-sep', '×'));
+      var icon = speciesIcon(sp);
+      wrap.appendChild(icon || el('span', 'lineage-sep', '？'));
+    });
+    return wrap;
+  }
+  function metaLine(record, showKind) {
+    var line = el('div', 'card-meta');
+    if (record.species) line.appendChild(el('span', 'meta-species', record.species));
+    var aura = auraChip(record.color);
+    if (aura) line.appendChild(aura);
+    if (showKind && record.kind) line.appendChild(el('span', 'kind-chip', record.kind));
+    var lineage = lineageEl(record);
+    if (lineage) line.appendChild(lineage);
+    return line;
+  }
   function starsHtml(stars) {
     var span = el('span', 'stars');
     for (var i = 0; i < 3; i++) {
@@ -274,8 +331,8 @@
     }
     return span;
   }
-  function secretCard(sec, withStars) {
-    var card = el('div', 'sec' + (withStars ? '' : ' summary-card'));
+  function secretCard(sec, withStars, hit) {
+    var card = el('div', 'sec' + (withStars ? '' : ' summary-card') + (hit ? ' hit' : ''));
     card.setAttribute('data-cat', sec.category);
     card.appendChild(el('span', 'sec-wm', sec.category));
     var label = sec.name + (sec.count > 1 ? ' ×' + sec.count : '');
@@ -283,9 +340,9 @@
     if (withStars) card.appendChild(starsHtml(sec.stars));
     return card;
   }
-  function secretGrid(secrets) {
+  function secretGrid(secrets, hitFn) {
     var grid = el('div', 'sec-grid');
-    secrets.forEach(function (s) { grid.appendChild(secretCard(s, true)); });
+    secrets.forEach(function (s) { grid.appendChild(secretCard(s, true, hitFn && hitFn(s))); });
     return grid;
   }
   function photoEl(record) {
@@ -295,33 +352,82 @@
       img.alt = record.name;
       return img;
     }
+    var icon = speciesIcon(record.species);
+    if (icon) {
+      var holder = el('div', 'photo photo-icon');
+      holder.appendChild(icon);
+      return holder;
+    }
     return el('div', 'photo photo-placeholder', record.species || '写真なし');
   }
   function nameLine(record) {
-    var line = el('div', 'card-name', record.name || '（名前なし）');
+    var line = el('div', 'card-name');
+    line.appendChild(el('span', 'name-text', record.name || '（名前なし）'));
     if (record.totalPower) line.appendChild(el('span', 'power', fmtNum(record.totalPower)));
     return line;
+  }
+
+  // 反映済み絞り込み条件に一致する秘伝セルか
+  function secretHit(sec) {
+    var f = ui.indApplied;
+    if (f.boss && sec.category === 'ボスモン' && sec.name === f.boss) return true;
+    if (f.nora.length && sec.category === 'ノラモン' && f.nora.indexOf(sec.name) >= 0) return true;
+    if (f.cats.length && f.cats.indexOf(sec.category) >= 0) return true;
+    if (f.ranks.length && sec.stars != null && f.ranks.indexOf(Number(sec.stars)) >= 0) return true;
+    if (f.search && sec.name.toLowerCase().indexOf(f.search.toLowerCase()) >= 0) return true;
+    return false;
+  }
+  function summaryBox(sum, showCards) {
+    var box = el('div', 'summary-box');
+    var nums = el('div', 'summary-nums');
+    nums.innerHTML =
+      '<span><span class="lbl">共通Ⅲ</span> <b>' + sum.common3 + '</b></span>' +
+      '<span class="sep">・</span>' +
+      '<span><span class="lbl">共通Ⅱ</span> <b>' + sum.common2 + '</b></span>' +
+      '<span class="sep">・</span>' +
+      '<span><span class="lbl">ノーブル</span> <b>★' + sum.nobleStars + '</b></span>';
+    box.appendChild(nums);
+    if (showCards && sum.bodyCards.length) {
+      var wrap = el('div', 'summary-cards');
+      var grid = el('div', 'sec-grid');
+      sum.bodyCards.forEach(function (s) { grid.appendChild(secretCard(s, false, secretHit(s))); });
+      wrap.appendChild(grid);
+      box.appendChild(wrap);
+    }
+    return box;
+  }
+  function cardActions(onEdit, onDup, onDel) {
+    var actions = el('div', 'card-actions');
+    var dup = el('button', 'btn small', '複製');
+    dup.addEventListener('click', onDup);
+    var del = el('button', 'btn small danger', '削除');
+    del.addEventListener('click', onDel);
+    var edit = el('button', 'btn small', '編集');
+    edit.addEventListener('click', onEdit);
+    actions.appendChild(dup); actions.appendChild(del); actions.appendChild(edit);
+    return actions;
   }
 
   // ---------- 個体一覧 ----------
   function renderIndividuals() {
     var list = document.getElementById('list-individuals');
     list.innerHTML = '';
+    document.getElementById('tab-count-individuals').textContent = state.individuals.length;
     var filtered = sortIndividuals(
       state.individuals.filter(function (ind) { return matchesIndividual(ind, ui.indApplied); }),
       ui.indApplied.sort);
     var countEl = document.getElementById('count-individuals');
     var filtering = isFilterActive(ui.indApplied, defaultIndividualFilter());
     countEl.hidden = !filtering;
-    if (filtering) countEl.textContent = '絞り込み中: ' + filtered.length + '件 / 全' + state.individuals.length + '件';
+    if (filtering) countEl.textContent = filtered.length + '体を表示中';
 
     if (!state.individuals.length) {
       var empty = el('div', 'empty-state');
-      empty.appendChild(el('p', null, 'まだ記録がありません。'));
+      empty.appendChild(el('p', 'empty-title', 'まだ記録がありません'));
       empty.appendChild(el('p', null, 'ゲームのスクリーンショットから読み取るか、手入力で追加してください。'));
       var b1 = el('button', 'btn primary', 'スクショから登録');
       b1.addEventListener('click', openOcrModal);
-      var b2 = el('button', 'btn', '＋手入力で追加');
+      var b2 = el('button', 'btn', '＋ 個体を追加');
       b2.addEventListener('click', function () { openIndividualForm(null); });
       var b3 = el('button', 'btn', 'JSON読み込み');
       b3.addEventListener('click', function () { document.getElementById('file-import').click(); });
@@ -330,7 +436,9 @@
       return;
     }
     if (!filtered.length) {
-      list.appendChild(el('div', 'empty-state', '条件に合う個体がありません。'));
+      var none = el('div', 'empty-state');
+      none.appendChild(el('p', 'empty-title', '条件に合う個体がありません'));
+      list.appendChild(none);
       return;
     }
     filtered.forEach(function (ind) { list.appendChild(individualCard(ind)); });
@@ -340,18 +448,13 @@
     var open = !!ui.openIds[ind.id];
     var sum = summaryOf(ind);
     var card = el('article', 'card');
+    if (AURA_COLORS[ind.color]) card.style.setProperty('--aura', AURA_COLORS[ind.color][0]);
 
     var head = el('div', 'card-head');
     head.appendChild(photoEl(ind));
     var main = el('div', 'card-main');
     main.appendChild(nameLine(ind));
-    main.appendChild(el('div', 'card-meta',
-      [ind.species, ind.color, ind.kind].filter(Boolean).join('・')));
-    var nums = el('div', 'summary-nums');
-    nums.innerHTML = '<span>共通III <b>' + sum.common3 + '</b></span>' +
-      '<span>共通II <b>' + sum.common2 + '</b></span>' +
-      '<span>ノーブル <b>★' + sum.nobleStars + '</b></span>';
-    main.appendChild(nums);
+    main.appendChild(metaLine(ind, true));
     head.appendChild(main);
     head.appendChild(el('span', 'chevron', open ? '▾' : '▸'));
     head.addEventListener('click', function () {
@@ -359,46 +462,40 @@
       renderIndividuals();
     });
     card.appendChild(head);
+    card.appendChild(summaryBox(sum, !open && mode === 'standard'));
 
-    var body = el('div', 'card-body');
-    if (!open && mode === 'standard' && sum.bodyCards.length) {
-      var grid = el('div', 'sec-grid');
-      sum.bodyCards.forEach(function (s) { grid.appendChild(secretCard(s, false)); });
-      body.appendChild(grid);
-    }
     if (mode === 'detail' || open) {
-      if (ind.hiden.length) body.appendChild(secretGrid(ind.hiden));
-      else if (open) body.appendChild(el('p', 'form-note', '本人の秘伝は未登録です。'));
+      var panel = el('div', 'cream-panel');
+      if (ind.hiden.length) panel.appendChild(secretGrid(ind.hiden, secretHit));
+      else if (open) panel.appendChild(el('p', 'form-note', '本人の秘伝は未登録です。'));
+      if (open) {
+        (ind.sources || []).forEach(function (src, i) {
+          if (!src.hiden.length && !src.name) return;
+          var band = el('div', 'source-band');
+          var icon = speciesIcon(src.species, 'source-icon');
+          if (icon) band.appendChild(icon); else band.classList.add('no-icon');
+          band.appendChild(el('span', null, (i + 1) + '体目' + (src.name ? '　' + src.name : '')));
+          panel.appendChild(band);
+          if (src.hiden.length) panel.appendChild(secretGrid(src.hiden, secretHit));
+        });
+        if (ind.memo) panel.appendChild(el('div', 'memo', ind.memo));
+        panel.appendChild(cardActions(
+          function () { openIndividualForm(ind); },
+          function () {
+            var copy = normalizeIndividual(clone(ind));
+            copy.id = uid(); copy.name = ind.name + '（複製）';
+            copy.createdAt = copy.updatedAt = Date.now();
+            state.individuals.push(copy);
+            if (saveState()) renderIndividuals();
+          },
+          function () {
+            if (!confirm('「' + ind.name + '」を削除しますか？')) return;
+            state.individuals = state.individuals.filter(function (x) { return x.id !== ind.id; });
+            if (saveState()) renderIndividuals();
+          }));
+      }
+      if (panel.childNodes.length) card.appendChild(panel);
     }
-    if (open) {
-      (ind.sources || []).forEach(function (src, i) {
-        if (!src.hiden.length && !src.name) return;
-        body.appendChild(el('div', 'source-band',
-          (i + 1) + '体目' + (src.name ? '　' + src.name : '')));
-        if (src.hiden.length) body.appendChild(secretGrid(src.hiden));
-      });
-      if (ind.memo) body.appendChild(el('div', 'memo', ind.memo));
-      var actions = el('div', 'card-actions');
-      var edit = el('button', 'btn small', '編集');
-      edit.addEventListener('click', function () { openIndividualForm(ind); });
-      var dup = el('button', 'btn small', '複製');
-      dup.addEventListener('click', function () {
-        var copy = normalizeIndividual(clone(ind));
-        copy.id = uid(); copy.name = ind.name + '（複製）';
-        copy.createdAt = copy.updatedAt = Date.now();
-        state.individuals.push(copy);
-        if (saveState()) renderIndividuals();
-      });
-      var del = el('button', 'btn small danger', '削除');
-      del.addEventListener('click', function () {
-        if (!confirm('「' + ind.name + '」を削除しますか？')) return;
-        state.individuals = state.individuals.filter(function (x) { return x.id !== ind.id; });
-        if (saveState()) renderIndividuals();
-      });
-      actions.appendChild(edit); actions.appendChild(dup); actions.appendChild(del);
-      body.appendChild(actions);
-    }
-    if (body.childNodes.length) card.appendChild(body);
     return card;
   }
 
@@ -406,26 +503,29 @@
   function renderLords() {
     var list = document.getElementById('list-lords');
     list.innerHTML = '';
+    document.getElementById('tab-count-lords').textContent = state.lords.length;
     var filtered = state.lords
       .filter(function (l) { return matchesLord(l, ui.lordApplied); })
       .sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
     var countEl = document.getElementById('count-lords');
     var filtering = isFilterActive(ui.lordApplied, defaultLordFilter());
     countEl.hidden = !filtering;
-    if (filtering) countEl.textContent = '絞り込み中: ' + filtered.length + '件 / 全' + state.lords.length + '件';
+    if (filtering) countEl.textContent = filtered.length + '件を表示中';
 
     if (!state.lords.length) {
       var empty = el('div', 'empty-state');
-      empty.appendChild(el('p', null, 'ロード秘伝の記録はまだありません。'));
+      empty.appendChild(el('p', 'empty-title', 'ロード秘伝の記録はまだありません'));
       empty.appendChild(el('p', null, 'ロード秘伝を持つモンスターを1体ずつ記録できます。'));
-      var b = el('button', 'btn primary', '＋ロード記録を追加');
+      var b = el('button', 'btn primary', '＋ 記録を追加');
       b.addEventListener('click', function () { openLordForm(null); });
       empty.appendChild(b);
       list.appendChild(empty);
       return;
     }
     if (!filtered.length) {
-      list.appendChild(el('div', 'empty-state', '条件に合う記録がありません。'));
+      var none = el('div', 'empty-state');
+      none.appendChild(el('p', 'empty-title', '条件に合う記録がありません'));
+      list.appendChild(none);
       return;
     }
     filtered.forEach(function (lord) { list.appendChild(lordCard(lord)); });
@@ -433,16 +533,24 @@
   function lordCard(lord) {
     var open = !!ui.lordOpenIds[lord.id];
     var card = el('article', 'card');
+    if (AURA_COLORS[lord.color]) card.style.setProperty('--aura', AURA_COLORS[lord.color][0]);
     var head = el('div', 'card-head');
     head.appendChild(photoEl(lord));
     var main = el('div', 'card-main');
     main.appendChild(nameLine(lord));
-    main.appendChild(el('div', 'card-meta',
-      [lord.species, lord.color].filter(Boolean).join('・')));
-    var nums = el('div', 'summary-nums');
-    nums.innerHTML = '<span>' + escapeHtml(lord.lordName || 'ロード秘伝') + ' <b>★' + lord.stars + '</b></span>' +
-      '<span>保持能力 <b>' + lord.abilities.length + '</b></span>';
-    main.appendChild(nums);
+    main.appendChild(metaLine(lord, false));
+    var lordLine = el('div', 'lord-line');
+    lordLine.appendChild(el('span', 'lord-dot'));
+    lordLine.appendChild(el('span', 'lord-name', lord.lordName || 'ロード秘伝'));
+    var starsText;
+    if (lord.stars >= 4) {
+      starsText = '★' + lord.stars;
+    } else {
+      starsText = '';
+      for (var i = 0; i < 3; i++) starsText += i < lord.stars ? '★' : '☆';
+    }
+    lordLine.appendChild(el('span', 'lord-stars' + (lord.stars >= 4 ? ' pink' : ''), starsText));
+    main.appendChild(lordLine);
     head.appendChild(main);
     head.appendChild(el('span', 'chevron', open ? '▾' : '▸'));
     head.addEventListener('click', function () {
@@ -460,41 +568,36 @@
       });
       return wrap;
     }
-    var body = el('div', 'card-body');
-    if (!open) {
-      var shown = lord.abilities.slice(0, 8);
-      if (shown.length) {
+    if (lord.abilities.length || open) {
+      var box = el('div', 'summary-box');
+      if (!open) {
+        var shown = lord.abilities.slice(0, 8);
         var wrap = abilityChips(shown);
         if (lord.abilities.length > shown.length) {
           wrap.appendChild(el('span', 'ability-chip', '…他' + (lord.abilities.length - shown.length)));
         }
-        body.appendChild(wrap);
+        box.appendChild(wrap);
+      } else {
+        if (lord.abilities.length) box.appendChild(abilityChips(lord.abilities));
+        else box.appendChild(el('p', 'form-note', '保持能力は未登録です。'));
+        if (lord.memo) box.appendChild(el('div', 'memo', lord.memo));
+        box.appendChild(cardActions(
+          function () { openLordForm(lord); },
+          function () {
+            var copy = normalizeLord(clone(lord));
+            copy.id = uid(); copy.name = lord.name + '（複製）';
+            copy.createdAt = copy.updatedAt = Date.now();
+            state.lords.push(copy);
+            if (saveState()) renderLords();
+          },
+          function () {
+            if (!confirm('「' + lord.name + '」を削除しますか？')) return;
+            state.lords = state.lords.filter(function (x) { return x.id !== lord.id; });
+            if (saveState()) renderLords();
+          }));
       }
-    } else {
-      if (lord.abilities.length) body.appendChild(abilityChips(lord.abilities));
-      else body.appendChild(el('p', 'form-note', '保持能力は未登録です。'));
-      if (lord.memo) body.appendChild(el('div', 'memo', lord.memo));
-      var actions = el('div', 'card-actions');
-      var edit = el('button', 'btn small', '編集');
-      edit.addEventListener('click', function () { openLordForm(lord); });
-      var dup = el('button', 'btn small', '複製');
-      dup.addEventListener('click', function () {
-        var copy = normalizeLord(clone(lord));
-        copy.id = uid(); copy.name = lord.name + '（複製）';
-        copy.createdAt = copy.updatedAt = Date.now();
-        state.lords.push(copy);
-        if (saveState()) renderLords();
-      });
-      var del = el('button', 'btn small danger', '削除');
-      del.addEventListener('click', function () {
-        if (!confirm('「' + lord.name + '」を削除しますか？')) return;
-        state.lords = state.lords.filter(function (x) { return x.id !== lord.id; });
-        if (saveState()) renderLords();
-      });
-      actions.appendChild(edit); actions.appendChild(dup); actions.appendChild(del);
-      body.appendChild(actions);
+      card.appendChild(box);
     }
-    if (body.childNodes.length) card.appendChild(body);
     return card;
   }
   function escapeHtml(s) {
@@ -504,11 +607,21 @@
   }
 
   // ---------- 絞り込みパネル ----------
-  function chip(label, selected, onClick) {
-    var b = el('button', 'chip' + (selected ? ' selected' : ''), label);
+  function chip(label, selected, onClick, opts) {
+    opts = opts || {};
+    var b = el('button', 'chip' + (selected ? ' selected' : '') + (opts.pink ? ' pink' : ''));
     b.type = 'button';
+    if (opts.dot) {
+      var dot = el('span', 'chip-dot');
+      dot.style.background = opts.dot;
+      b.appendChild(dot);
+    }
+    b.appendChild(el('span', null, label));
     b.addEventListener('click', onClick);
     return b;
+  }
+  function colorChipOpts(color) {
+    return { dot: AURA_COLORS[color] ? AURA_COLORS[color][0] : null };
   }
   function toggleInArray(arr, value) {
     var i = arr.indexOf(value);
@@ -527,12 +640,26 @@
   function refreshFilterChrome() {
     var indDirty = JSON.stringify(ui.indPending) !== JSON.stringify(ui.indApplied);
     document.getElementById('btn-search-individuals').classList.toggle('dirty', indDirty);
-    document.querySelector('#btn-filter-individuals .dot').hidden =
-      !(indDirty || isFilterActive(ui.indApplied, defaultIndividualFilter()));
+    document.querySelector('#btn-filter-individuals .dot').hidden = !indDirty;
+    var f = ui.indApplied;
+    var indCount = (f.boss ? 1 : 0) + f.nora.length + f.cats.length + f.ranks.length +
+      f.kinds.length + f.colors.length + f.species.length;
+    var indBtn = document.getElementById('btn-filter-individuals');
+    indBtn.classList.toggle('applied', indCount > 0);
+    var indCountEl = indBtn.querySelector('.filter-count');
+    indCountEl.hidden = !indCount;
+    indCountEl.textContent = indCount || '';
+
     var lordDirty = JSON.stringify(ui.lordPending) !== JSON.stringify(ui.lordApplied);
     document.getElementById('btn-search-lords').classList.toggle('dirty', lordDirty);
-    document.querySelector('#btn-filter-lords .dot').hidden =
-      !(lordDirty || isFilterActive(ui.lordApplied, defaultLordFilter()));
+    document.querySelector('#btn-filter-lords .dot').hidden = !lordDirty;
+    var lf = ui.lordApplied;
+    var lordCount = lf.abilities.length + lf.colors.length + lf.stars.length;
+    var lordBtn = document.getElementById('btn-filter-lords');
+    lordBtn.classList.toggle('applied', lordCount > 0);
+    var lordCountEl = lordBtn.querySelector('.filter-count');
+    lordCountEl.hidden = !lordCount;
+    lordCountEl.textContent = lordCount || '';
   }
   function noraNamesInData() {
     var set = {};
@@ -544,6 +671,7 @@
   function renderIndividualFilterPanel() {
     var panel = document.getElementById('filter-panel-individuals');
     panel.innerHTML = '';
+    panel.appendChild(el('div', 'filter-title', '絞り込み'));
     var f = ui.indPending;
     function rerender() { renderIndividualFilterPanel(); refreshFilterChrome(); }
 
@@ -584,31 +712,37 @@
     panel.appendChild(toggle);
 
     if (ui.otherOpen) {
-      function chipGroup(title, values, arr, labelFn) {
+      function chipGroup(title, values, arr, labelFn, optsFn) {
         var g = el('div', 'filter-group');
         g.appendChild(el('h3', null, title));
         var chips = el('div', 'chips');
         values.forEach(function (v) {
           chips.appendChild(chip(labelFn ? labelFn(v) : v, arr.indexOf(v) >= 0, function () {
             toggleInArray(arr, v); rerender();
-          }));
+          }, optsFn ? optsFn(v) : null));
         });
         g.appendChild(chips);
         panel.appendChild(g);
       }
       chipGroup('秘伝カテゴリ', DATA.CATEGORIES, f.cats);
-      chipGroup('秘伝ランク', [1, 2, 3, 4, 5, 6], f.ranks, function (v) { return '★' + v; });
+      chipGroup('秘伝ランク', [1, 2, 3, 4, 5, 6], f.ranks,
+        function (v) { return '★' + v; },
+        function (v) { return { pink: v >= 4 }; });
       chipGroup('種別', DATA.KINDS, f.kinds);
-      chipGroup('オーラ色', DATA.COLORS, f.colors);
+      chipGroup('オーラ色', DATA.COLORS, f.colors, null, colorChipOpts);
       var spGroup = el('div', 'filter-group');
       spGroup.appendChild(el('h3', null, '種族'));
       DATA.SPECIES_GROUPS.forEach(function (g) {
         spGroup.appendChild(el('div', 'species-group-label', g.group));
         var chips = el('div', 'chips');
         g.species.forEach(function (sp) {
-          chips.appendChild(chip(sp, f.species.indexOf(sp) >= 0, function () {
-            toggleInArray(f.species, sp); rerender();
-          }));
+          var b = el('button', 'species-chip' + (f.species.indexOf(sp) >= 0 ? ' selected' : ''));
+          b.type = 'button';
+          var icon = speciesIcon(sp);
+          if (icon) b.appendChild(icon);
+          b.appendChild(el('span', null, sp));
+          b.addEventListener('click', function () { toggleInArray(f.species, sp); rerender(); });
+          chips.appendChild(b);
         });
         spGroup.appendChild(chips);
       });
@@ -645,6 +779,7 @@
   function renderLordFilterPanel() {
     var panel = document.getElementById('filter-panel-lords');
     panel.innerHTML = '';
+    panel.appendChild(el('div', 'filter-title', '絞り込み'));
     var f = ui.lordPending;
     function rerender() { renderLordFilterPanel(); refreshFilterChrome(); }
 
@@ -665,20 +800,22 @@
     g1.appendChild(chips1);
     panel.appendChild(g1);
 
-    function chipGroup(title, values, arr, labelFn) {
+    function chipGroup(title, values, arr, labelFn, optsFn) {
       var g = el('div', 'filter-group');
       g.appendChild(el('h3', null, title));
       var chips = el('div', 'chips');
       values.forEach(function (v) {
         chips.appendChild(chip(labelFn ? labelFn(v) : v, arr.indexOf(v) >= 0, function () {
           toggleInArray(arr, v); rerender();
-        }));
+        }, optsFn ? optsFn(v) : null));
       });
       g.appendChild(chips);
       panel.appendChild(g);
     }
-    chipGroup('オーラ色', DATA.COLORS, f.colors);
-    chipGroup('星数', [1, 2, 3, 4, 5, 6], f.stars, function (v) { return '★' + v; });
+    chipGroup('オーラ色', DATA.COLORS, f.colors, null, colorChipOpts);
+    chipGroup('星数', [1, 2, 3, 4, 5, 6], f.stars,
+      function (v) { return '★' + v; },
+      function (v) { return { pink: v >= 4 }; });
 
     var footer = el('div', 'filter-footer');
     var reset = el('button', 'btn small', 'リセット');
@@ -724,42 +861,74 @@
     if (placeholder) input.placeholder = placeholder;
     return input;
   }
-  function speciesSelect(value) {
-    var sel = el('select');
-    var none = el('option', null, '種族を選んでください');
-    none.value = '';
-    sel.appendChild(none);
-    DATA.SPECIES_GROUPS.forEach(function (g) {
-      var group = document.createElement('optgroup');
-      group.label = g.group;
-      g.species.forEach(function (sp) {
-        var opt = el('option', null, sp);
-        opt.value = sp;
-        if (sp === value) opt.selected = true;
-        group.appendChild(opt);
-      });
-      sel.appendChild(group);
-    });
-    if (value && DATA.SPECIES.indexOf(value) < 0) {
-      var opt = el('option', null, value);
-      opt.value = value; opt.selected = true;
-      sel.appendChild(opt);
-    }
-    return sel;
-  }
-  function chipRadio(values, value, allowEmpty) {
-    var wrap = el('div', 'chips');
+  function speciesPicker(value) {
+    var wrap = el('div', 'species-picker');
     var current = value || '';
+    var buttons = {};
+    DATA.SPECIES_GROUPS.forEach(function (g) {
+      wrap.appendChild(el('div', 'species-group-label', g.group));
+      var grid = el('div', 'species-grid');
+      g.species.forEach(function (sp) {
+        var b = el('button', 'species-option' + (sp === current ? ' selected' : ''));
+        b.type = 'button';
+        var icon = speciesIcon(sp);
+        if (icon) b.appendChild(icon);
+        b.appendChild(el('span', null, sp));
+        b.addEventListener('click', function () {
+          current = current === sp ? '' : sp;
+          draw();
+        });
+        buttons[sp] = b;
+        grid.appendChild(b);
+      });
+      wrap.appendChild(grid);
+    });
     function draw() {
-      wrap.innerHTML = '';
-      if (allowEmpty) {
-        wrap.appendChild(chip('未選択', !current, function () { current = ''; draw(); }));
-      }
-      values.forEach(function (v) {
-        wrap.appendChild(chip(v, current === v, function () { current = v; draw(); }));
+      Object.keys(buttons).forEach(function (sp) {
+        buttons[sp].classList.toggle('selected', sp === current);
       });
     }
-    draw();
+    return { element: wrap, get value() { return current; } };
+  }
+  function colorPicker(value) {
+    var wrap = el('div', 'color-grid');
+    var current = value || '';
+    var buttons = {};
+    DATA.COLORS.forEach(function (color) {
+      var b = el('button', 'color-btn' + (color === current ? ' selected' : ''), color);
+      b.type = 'button';
+      var c = AURA_COLORS[color];
+      if (c) { b.style.background = c[0]; b.style.color = c[1]; }
+      b.addEventListener('click', function () {
+        current = current === color ? '' : color;
+        draw();
+      });
+      buttons[color] = b;
+      wrap.appendChild(b);
+    });
+    function draw() {
+      Object.keys(buttons).forEach(function (color) {
+        buttons[color].classList.toggle('selected', color === current);
+      });
+    }
+    return { element: wrap, get value() { return current; } };
+  }
+  function kindPicker(value) {
+    var wrap = el('div', 'kind-grid');
+    var current = value || '';
+    var buttons = {};
+    DATA.KINDS.forEach(function (kind) {
+      var b = el('button', 'kind-btn' + (kind === current ? ' selected' : ''), kind);
+      b.type = 'button';
+      b.addEventListener('click', function () { current = kind; draw(); });
+      buttons[kind] = b;
+      wrap.appendChild(b);
+    });
+    function draw() {
+      Object.keys(buttons).forEach(function (kind) {
+        buttons[kind].classList.toggle('selected', kind === current);
+      });
+    }
     return { element: wrap, get value() { return current; } };
   }
   function photoEditor(initialPhoto, speciesForPlaceholder) {
@@ -987,13 +1156,11 @@
       var nameInput = textInput(initial.name, '個体の名前');
       if (isOcr && ocrInitial.nameWarn) nameInput.classList.add('field-warn');
       sheet.appendChild(formRow('名前', nameInput));
+      var speciesSel = speciesPicker(initial.species);
+      sheet.appendChild(formRow(
+        isOcr && ocrInitial.speciesHint ? '種族（モン類: ' + ocrInitial.speciesHint + '）' : '種族',
+        speciesSel.element));
       var cols = el('div', 'form-cols');
-      var speciesSel = speciesSelect(initial.species);
-      if (isOcr && ocrInitial.speciesHint) {
-        cols.appendChild(formRow('種族（モン類: ' + ocrInitial.speciesHint + '）', speciesSel));
-      } else {
-        cols.appendChild(formRow('種族', speciesSel));
-      }
       var powerInput = el('input');
       powerInput.type = 'number';
       powerInput.inputMode = 'numeric';
@@ -1002,9 +1169,9 @@
       if (isOcr && ocrInitial.powerWarn) powerInput.classList.add('field-warn');
       cols.appendChild(formRow('総合力', powerInput));
       sheet.appendChild(cols);
-      var colorRadio = chipRadio(DATA.COLORS, initial.color, true);
+      var colorRadio = colorPicker(initial.color);
       sheet.appendChild(formRow('オーラ色', colorRadio.element));
-      var kindRadio = chipRadio(DATA.KINDS, initial.kind || 'レア', false);
+      var kindRadio = kindPicker(initial.kind || 'レア');
       sheet.appendChild(formRow('種別（副血統）', kindRadio.element));
       var photoEd = photoEditor(initial.photo, initial.species);
       sheet.appendChild(formRow('個体写真（任意）', photoEd.element));
@@ -1072,9 +1239,9 @@
       sheet.appendChild(el('h2', null, existing ? 'ロード記録を編集' : 'ロード記録を追加'));
       var nameInput = textInput(initial.name, '個体の名前');
       sheet.appendChild(formRow('名前', nameInput));
+      var speciesSel = speciesPicker(initial.species);
+      sheet.appendChild(formRow('種族', speciesSel.element));
       var cols = el('div', 'form-cols');
-      var speciesSel = speciesSelect(initial.species);
-      cols.appendChild(formRow('種族', speciesSel));
       var powerInput = el('input');
       powerInput.type = 'number';
       powerInput.inputMode = 'numeric';
@@ -1082,7 +1249,7 @@
       powerInput.value = initial.totalPower || '';
       cols.appendChild(formRow('総合力', powerInput));
       sheet.appendChild(cols);
-      var colorRadio = chipRadio(DATA.COLORS, initial.color, true);
+      var colorRadio = colorPicker(initial.color);
       sheet.appendChild(formRow('オーラ色', colorRadio.element));
       var cols2 = el('div', 'form-cols');
       var lordNameInput = textInput(initial.lordName, '例: 紅華の先導者');
@@ -1450,6 +1617,31 @@
     }).catch(function () { alert('ファイルを読めませんでした。'); });
   }
 
+  function openDataModal() {
+    openModal(function (sheet, close) {
+      sheet.appendChild(el('h2', null, 'データ'));
+      var info = el('p', 'storage-info');
+      info.id = 'storage-info';
+      sheet.appendChild(info);
+      var actions = el('div', 'data-actions');
+      var exp = el('button', 'btn', 'JSON書き出し');
+      exp.addEventListener('click', exportJson);
+      var imp = el('button', 'btn', 'JSON読み込み');
+      imp.addEventListener('click', function () { document.getElementById('file-import').click(); });
+      actions.appendChild(exp);
+      actions.appendChild(imp);
+      sheet.appendChild(actions);
+      sheet.appendChild(el('p', 'storage-info',
+        'データはこのブラウザ内に保存されます。機種変更やブラウザのデータ削除に備えて、ときどきJSON書き出しでバックアップしてください。'));
+      var closeRow = el('div', 'modal-actions');
+      var closeBtn = el('button', 'btn', '閉じる');
+      closeBtn.addEventListener('click', close);
+      closeRow.appendChild(closeBtn);
+      sheet.appendChild(closeRow);
+      updateStorageInfo();
+    });
+  }
+
   // ---------- 初期化 ----------
   function switchTab(tab) {
     ui.tab = tab;
@@ -1457,6 +1649,11 @@
     document.getElementById('tab-lords').classList.toggle('active', tab === 'lords');
     document.getElementById('view-individuals').hidden = tab !== 'individuals';
     document.getElementById('view-lords').hidden = tab !== 'lords';
+    document.getElementById('search-row-individuals').hidden = tab !== 'individuals';
+    document.getElementById('search-row-lords').hidden = tab !== 'lords';
+    document.getElementById('btn-ocr').hidden = tab !== 'individuals';
+    document.getElementById('btn-add-individual').hidden = tab !== 'individuals';
+    document.getElementById('btn-add-lord').hidden = tab !== 'lords';
   }
   function renderViewMode() {
     document.querySelectorAll('#view-mode button').forEach(function (b) {
@@ -1532,9 +1729,8 @@
       renderLords();
     });
 
-    document.getElementById('btn-export').addEventListener('click', exportJson);
+    document.getElementById('btn-data').addEventListener('click', openDataModal);
     var fileImport = document.getElementById('file-import');
-    document.getElementById('btn-import').addEventListener('click', function () { fileImport.click(); });
     fileImport.addEventListener('change', function () {
       if (fileImport.files[0]) importJsonFile(fileImport.files[0]);
       fileImport.value = '';
