@@ -36,9 +36,12 @@
       var c = Object.keys(seen[name]).length;
       if (c >= 3) common3++; else if (c === 2) common2++;
     });
-    var nobleStars = 0;
+    var nobleStars = 0, lordStars = 0;
     bodies.forEach(function (hiden) {
-      hiden.forEach(function (s) { if (s.category === 'ノーブル') nobleStars += Number(s.stars) || 0; });
+      hiden.forEach(function (s) {
+        if (s.category === 'ノーブル') nobleStars += Number(s.stars) || 0;
+        if (s.category === 'ロード') lordStars += Number(s.stars) || 0;
+      });
     });
     // 本体分のノラモン/ボスモン(ボスモンの重複は×N)
     var bodyCards = [], bossIndex = {};
@@ -51,7 +54,7 @@
       if (s.category === 'ボスモン') bossIndex[s.name] = bodyCards.length;
       bodyCards.push({ name: s.name, category: s.category, count: 1 });
     });
-    return { common3: common3, common2: common2, nobleStars: nobleStars, bodyCards: bodyCards };
+    return { common3: common3, common2: common2, nobleStars: nobleStars, lordStars: lordStars, bodyCards: bodyCards };
   }
   function allSecrets(ind) {
     return bodiesOf(ind).reduce(function (a, b) { return a.concat(b); }, []);
@@ -112,13 +115,16 @@
     return arr;
   }
   function defaultLordFilter() {
-    return { search: '', abilities: [], abilityMode: 'AND', colors: [], stars: [] };
+    return { search: '', abilities: [], abilityMode: 'AND', colors: [], stars: [], sort: 'updatedDesc' };
   }
   function matchesLord(lord, f) {
     if (f.search) {
       var q = f.search.toLowerCase();
       var hay = [lord.name, lord.species, lord.color, lord.lordName, lord.memo]
-        .concat(lord.abilities || []).join(' ').toLowerCase();
+        .concat(lord.abilities || [])
+        .concat((lord.sources || []).map(function (src) { return src.name; }))
+        .concat(allSecrets(lord).map(function (sec) { return sec.name; }))
+        .join(' ').toLowerCase();
       if (hay.indexOf(q) < 0) return false;
     }
     if (f.abilities.length) {
@@ -141,17 +147,20 @@
     var stars = Math.max(1, Math.min(6, parseInt(s.stars != null ? s.stars : s.rankStars, 10) || 1));
     return { name: name, category: category, stars: stars };
   }
-  function normalizeIndividual(x) {
-    x = x || {};
-    var sources = (x.sources || []).slice(0, 2).map(function (s) {
+  function normalizeSources(x) {
+    var sources = ((x && x.sources) || []).slice(0, 2).map(function (s) {
       return {
         name: String((s && s.name) || ''),
-        species: s && DATA.SPECIES.indexOf(s.species) >= 0 ? s.species : '',
+        species: s ? normalizeSpeciesValue(s.species) : '',
         photo: s && typeof s.photo === 'string' && s.photo.indexOf('data:image/') === 0 ? s.photo : null,
         hiden: ((s && s.hiden) || []).map(normalizeSecret).filter(function (s2) { return s2.name; })
       };
     });
-    while (sources.length < 2) sources.push({ name: '', species: '', hiden: [] });
+    while (sources.length < 2) sources.push({ name: '', species: '', photo: null, hiden: [] });
+    return sources;
+  }
+  function normalizeIndividual(x) {
+    x = x || {};
     return {
       id: String(x.id || uid()),
       name: String(x.name || ''),
@@ -162,21 +171,38 @@
       memo: String(x.memo || ''),
       photo: typeof x.photo === 'string' && x.photo.indexOf('data:image/') === 0 ? x.photo : null,
       hiden: (x.hiden || []).map(normalizeSecret).filter(function (s) { return s.name; }),
-      sources: sources,
+      sources: normalizeSources(x),
       createdAt: Number(x.createdAt) || Date.now(),
       updatedAt: Number(x.updatedAt) || Date.now()
     };
   }
+  var COLOR_ENUM = { red: '赤', blue: '青', yellow: '黄', green: '緑', white: '白', black: '黒' };
+  var KIND_ENUM = { rare: 'レア', noble: 'ノーブル', lord: 'ロード' };
+  function normalizeSpeciesValue(v) {
+    if (typeof v === 'number' && DATA.SPECIES_ORDER[v]) return DATA.SPECIES_ORDER[v];
+    return DATA.SPECIES_ORDER.indexOf(v) >= 0 ? v : String(v || '');
+  }
   function normalizeLord(x) {
     x = x || {};
+    var hiden = (x.hiden || []).map(normalizeSecret).filter(function (sec) { return sec.name; });
+    var lordName = String(x.lordName || x.lordHidenName || '');
+    var stars = Math.max(1, Math.min(6, parseInt(x.stars, 10) || 1));
+    if (!hiden.length && lordName) hiden = [{ name: lordName, category: 'ロード', stars: stars }];
+    var ownLord = hiden.filter(function (sec) { return sec.category === 'ロード'; })[0];
+    if (ownLord) { lordName = ownLord.name; stars = ownLord.stars; }
     return {
       id: String(x.id || uid()),
       name: String(x.name || ''),
-      species: String(x.species || ''),
-      color: String(x.color || ''),
-      lordName: String(x.lordName || ''),
-      stars: Math.max(1, Math.min(6, parseInt(x.stars, 10) || 1)),
-      abilities: (x.abilities || []).map(function (a) { return String(a).trim(); }).filter(Boolean),
+      species: normalizeSpeciesValue(x.species != null ? x.species : x.speciesIndex),
+      color: COLOR_ENUM[x.color] || String(x.color || ''),
+      kind: DATA.KINDS.indexOf(x.kind) >= 0 ? x.kind : (KIND_ENUM[x.kind] || 'ロード'),
+      lordName: lordName,
+      stars: stars,
+      abilities: (x.abilities || []).map(function (a) {
+        return String(a && typeof a === 'object' ? a.name || '' : a).trim();
+      }).filter(Boolean),
+      hiden: hiden,
+      sources: normalizeSources(x),
       memo: String(x.memo || ''),
       photo: typeof x.photo === 'string' && x.photo.indexOf('data:image/') === 0 ? x.photo : null,
       totalPower: x.totalPower == null || x.totalPower === '' ? null : Number(x.totalPower) || null,
@@ -186,7 +212,7 @@
   }
   function serializeData(state) {
     return JSON.stringify({
-      app: 'lmf-secret-web', version: 1, exportedAt: new Date().toISOString(),
+      app: 'lmf-secret-web', version: 2, exportedAt: new Date().toISOString(),
       individuals: state.individuals, lords: state.lords
     }, null, 1);
   }
@@ -260,7 +286,7 @@
 
   var ui = {
     tab: 'individuals',
-    openIds: {}, lordOpenIds: {},
+    openIds: {}, lordOpenIds: {}, lordViewIds: {},
     indPending: defaultIndividualFilter(), indApplied: defaultIndividualFilter(),
     lordPending: defaultLordFilter(), lordApplied: defaultLordFilter(),
     indPanelOpen: false, lordPanelOpen: false, otherOpen: false
@@ -386,7 +412,7 @@
     if (f.search && sec.name.toLowerCase().indexOf(f.search.toLowerCase()) >= 0) return true;
     return false;
   }
-  function summaryBox(sum, showCards) {
+  function summaryBox(sum, showCards, lordMode) {
     var box = el('div', 'summary-box');
     var nums = el('div', 'summary-nums');
     nums.innerHTML =
@@ -394,12 +420,13 @@
       '<span class="sep">・</span>' +
       '<span><span class="lbl">共通Ⅱ</span> <b>' + sum.common2 + '</b></span>' +
       '<span class="sep">・</span>' +
-      '<span><span class="lbl">ノーブル</span> <b>★' + sum.nobleStars + '</b></span>';
+      '<span><span class="lbl">' + (lordMode ? 'ロード' : 'ノーブル') + '</span> <b>★' +
+      (lordMode ? sum.lordStars : sum.nobleStars) + '</b></span>';
     box.appendChild(nums);
     if (showCards && sum.bodyCards.length) {
       var wrap = el('div', 'summary-cards');
       var grid = el('div', 'sec-grid');
-      sum.bodyCards.forEach(function (s) { grid.appendChild(secretCard(s, false, secretHit(s))); });
+      sum.bodyCards.forEach(function (s) { grid.appendChild(secretCard(s, false, lordMode ? false : secretHit(s))); });
       wrap.appendChild(grid);
       box.appendChild(wrap);
     }
@@ -434,8 +461,8 @@
       var empty = el('div', 'empty-state');
       empty.appendChild(el('p', 'empty-title', 'まだ記録がありません'));
       empty.appendChild(el('p', null, 'ゲームのスクリーンショットから読み取るか、手入力で追加してください。'));
-      var b1 = el('button', 'btn primary', 'スクショから登録');
-      b1.addEventListener('click', openOcrModal);
+      var b1 = el('button', 'btn primary', 'スクショから秘伝記録');
+      b1.addEventListener('click', function () { openOcrModal('individual'); });
       var b2 = el('button', 'btn', '＋ 個体を追加');
       b2.addEventListener('click', function () { openIndividualForm(null); });
       var b3 = el('button', 'btn', 'JSON読み込み');
@@ -526,7 +553,11 @@
     document.getElementById('tab-count-lords').textContent = state.lords.length;
     var filtered = state.lords
       .filter(function (l) { return matchesLord(l, ui.lordApplied); })
-      .sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+      .sort(function (a, b) {
+        if (ui.lordApplied.sort === 'starsDesc') return (b.stars || 0) - (a.stars || 0);
+        if (ui.lordApplied.sort === 'abilitiesDesc') return b.abilities.length - a.abilities.length;
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      });
     var countEl = document.getElementById('count-lords');
     var filtering = isFilterActive(ui.lordApplied, defaultLordFilter());
     countEl.hidden = !filtering;
@@ -536,9 +567,11 @@
       var empty = el('div', 'empty-state');
       empty.appendChild(el('p', 'empty-title', 'ロード秘伝の記録はまだありません'));
       empty.appendChild(el('p', null, 'ロード秘伝を持つモンスターを1体ずつ記録できます。'));
-      var b = el('button', 'btn primary', '＋ 記録を追加');
-      b.addEventListener('click', function () { openLordForm(null); });
-      empty.appendChild(b);
+      var b = el('button', 'btn primary', 'スクショからロード秘伝');
+      b.addEventListener('click', function () { openOcrModal('lord'); });
+      var b2 = el('button', 'btn', '＋ 記録を追加');
+      b2.addEventListener('click', function () { openLordForm(null); });
+      empty.appendChild(b); empty.appendChild(b2);
       list.appendChild(empty);
       return;
     }
@@ -550,15 +583,23 @@
     }
     filtered.forEach(function (lord) { list.appendChild(lordCard(lord)); });
   }
+  function abilityKindClass(a) {
+    if (/フォイル$/.test(a)) return 'foil';
+    if (/I$/.test(a) && !/II$/.test(a)) return 'rank1';
+    return 'rank2';
+  }
   function lordCard(lord) {
     var open = !!ui.lordOpenIds[lord.id];
+    var view = ui.lordViewIds[lord.id] || (allSecrets(lord).length ? 'secrets' : 'abilities');
+    var sum = summaryOf(lord);
+    var hasSecrets = allSecrets(lord).length > 0;
     var card = el('article', 'card');
     if (AURA_COLORS[lord.color]) card.style.setProperty('--aura', AURA_COLORS[lord.color][0]);
     var head = el('div', 'card-head');
     head.appendChild(photoEl(lord));
     var main = el('div', 'card-main');
     main.appendChild(nameLine(lord));
-    main.appendChild(metaLine(lord, false));
+    main.appendChild(metaLine(lord, true));
     var lordLine = el('div', 'lord-line');
     lordLine.appendChild(el('span', 'lord-dot'));
     lordLine.appendChild(el('span', 'lord-name', lord.lordName || 'ロード秘伝'));
@@ -581,46 +622,120 @@
     card.appendChild(head);
 
     var q = ui.lordApplied.search.toLowerCase();
-    function abilityChips(abilities) {
-      var wrap = el('div', 'ability-chips');
-      abilities.forEach(function (a) {
-        var hit = (q && a.toLowerCase().indexOf(q) >= 0) || ui.lordApplied.abilities.indexOf(a) >= 0;
-        wrap.appendChild(el('span', 'ability-chip' + (hit ? ' hit' : ''), a));
-      });
-      return wrap;
+    function abilityHit(a) {
+      return (q && a.toLowerCase().indexOf(q) >= 0) || ui.lordApplied.abilities.indexOf(a) >= 0;
     }
-    if (lord.abilities.length || open) {
-      var box = el('div', 'summary-box');
-      if (!open) {
-        box.classList.add('tappable');
+    function secretHitLord(sec) {
+      return !!(q && sec.name.toLowerCase().indexOf(q) >= 0);
+    }
+
+    if (!open) {
+      if (hasSecrets) {
+        var sumBox = summaryBox(sum, true, true);
+        sumBox.classList.add('tappable');
+        sumBox.addEventListener('click', toggleLordOpen);
+        if (lord.abilities.length) {
+          var abRow = el('div', 'summary-abilities');
+          abRow.appendChild(el('span', 'summary-abilities-label',
+            '保持能力 ' + lord.abilities.length + '種'));
+          var hitAbilities = lord.abilities.filter(function (a) {
+            return ui.lordApplied.abilities.indexOf(a) >= 0;
+          });
+          if (hitAbilities.length) {
+            var hitWrap = el('span', 'ability-chips summary-hit-chips');
+            hitAbilities.forEach(function (a) {
+              hitWrap.appendChild(el('span',
+                'ability-chip ability-chip-' + abilityKindClass(a) + ' hit', a));
+            });
+            abRow.appendChild(hitWrap);
+          } else {
+            abRow.appendChild(el('span', 'summary-abilities-hint', 'タップで秘伝・能力を開く'));
+          }
+          sumBox.appendChild(abRow);
+        }
+        card.appendChild(sumBox);
+      } else if (lord.abilities.length) {
+        var box = el('div', 'summary-box tappable');
         box.addEventListener('click', toggleLordOpen);
-        var shown = lord.abilities.slice(0, 8);
-        var wrap = abilityChips(shown);
-        if (lord.abilities.length > shown.length) {
-          wrap.appendChild(el('span', 'ability-chip', '…他' + (lord.abilities.length - shown.length)));
+        var wrap = el('div', 'ability-chips');
+        lord.abilities.slice(0, 8).forEach(function (a) {
+          wrap.appendChild(el('span', 'ability-chip' + (abilityHit(a) ? ' hit' : ''), a));
+        });
+        if (lord.abilities.length > 8) {
+          wrap.appendChild(el('span', 'ability-chip', '…他' + (lord.abilities.length - 8)));
         }
         box.appendChild(wrap);
-      } else {
-        if (lord.abilities.length) box.appendChild(abilityChips(lord.abilities));
-        else box.appendChild(el('p', 'form-note', '保持能力は未登録です。'));
-        if (lord.memo) box.appendChild(el('div', 'memo', lord.memo));
-        box.appendChild(cardActions(
-          function () { openLordForm(lord); },
-          function () {
-            var copy = normalizeLord(clone(lord));
-            copy.id = uid(); copy.name = lord.name + '（複製）';
-            copy.createdAt = copy.updatedAt = Date.now();
-            state.lords.push(copy);
-            if (saveState()) renderLords();
-          },
-          function () {
-            if (!confirm('「' + lord.name + '」を削除しますか？')) return;
-            state.lords = state.lords.filter(function (x) { return x.id !== lord.id; });
-            if (saveState()) renderLords();
-          }));
+        card.appendChild(box);
       }
-      card.appendChild(box);
+      return card;
     }
+
+    if (hasSecrets) {
+      var openSum = summaryBox(sum, false, true);
+      openSum.classList.add('tappable');
+      openSum.addEventListener('click', toggleLordOpen);
+      card.appendChild(openSum);
+    }
+    var toggle = el('div', 'lord-view-toggle');
+    [['secrets', '秘伝'], ['abilities', '能力 ' + lord.abilities.length + '種']].forEach(function (pair) {
+      var b = el('button', view === pair[0] ? 'active' : '', pair[1]);
+      b.type = 'button';
+      b.addEventListener('click', function () {
+        ui.lordViewIds[lord.id] = pair[0];
+        renderLords();
+      });
+      toggle.appendChild(b);
+    });
+    card.appendChild(toggle);
+    var panel = el('div', 'cream-panel');
+    if (view === 'abilities') {
+      if (lord.abilities.length) {
+        var grid = el('div', 'ability-grid');
+        lord.abilities.forEach(function (a) {
+          grid.appendChild(el('div',
+            'ability-card ' + abilityKindClass(a) + (abilityHit(a) ? ' hit' : ''), a));
+        });
+        panel.appendChild(grid);
+      } else {
+        panel.appendChild(el('p', 'form-note', '保持能力は未登録です。'));
+      }
+    } else {
+      if (lord.hiden.length) panel.appendChild(secretGrid(lord.hiden, secretHitLord));
+      else panel.appendChild(el('p', 'form-note', '本人の秘伝は未登録です。'));
+      (lord.sources || []).forEach(function (src, si) {
+        if (!src.hiden.length && !src.name) return;
+        var band = el('div', 'source-band');
+        var icon = null;
+        if (src.photo) {
+          icon = el('img', 'source-icon');
+          icon.src = src.photo;
+          icon.alt = src.name || '';
+        } else {
+          icon = speciesIcon(src.species, 'source-icon');
+        }
+        if (icon) band.appendChild(icon);
+        else band.appendChild(el('span', 'source-unknown', '？'));
+        band.appendChild(el('span', null, (si + 1) + '体目' + (src.name ? '　' + src.name : '')));
+        panel.appendChild(band);
+        if (src.hiden.length) panel.appendChild(secretGrid(src.hiden, secretHitLord));
+      });
+    }
+    if (lord.memo) panel.appendChild(el('div', 'memo', lord.memo));
+    panel.appendChild(cardActions(
+      function () { openLordForm(lord); },
+      function () {
+        var copy = normalizeLord(clone(lord));
+        copy.id = uid(); copy.name = lord.name + '（複製）';
+        copy.createdAt = copy.updatedAt = Date.now();
+        state.lords.push(copy);
+        if (saveState()) renderLords();
+      },
+      function () {
+        if (!confirm('「' + lord.name + '」を削除しますか？')) return;
+        state.lords = state.lords.filter(function (x) { return x.id !== lord.id; });
+        if (saveState()) renderLords();
+      }));
+    card.appendChild(panel);
     return card;
   }
   function escapeHtml(s) {
@@ -835,7 +950,10 @@
     var f = ui.lordPending;
     function rerender() { renderLordFilterPanel(); refreshFilterChrome(); }
     var head = el('div', 'filter-head');
-    head.appendChild(el('div', 'filter-title', '絞り込み'));
+    var condCount = f.abilities.length + f.colors.length + f.stars.length +
+      (f.sort !== 'updatedDesc' ? 1 : 0);
+    head.appendChild(el('div', 'filter-title',
+      '絞り込み' + (condCount ? '（' + condCount + '件の条件）' : '')));
     var headBtns = el('div', 'filter-head-btns');
     var headReset = el('button', 'btn small', 'リセット');
     headReset.type = 'button';
@@ -886,10 +1004,23 @@
       panel.appendChild(g);
     }
     chipGroup('オーラ色', DATA.COLORS, f.colors, null, colorChipOpts);
-    chipGroup('星数', [1, 2, 3, 4, 5, 6], f.stars,
+    chipGroup('ロード秘伝の星数', [1, 2, 3, 4, 5, 6], f.stars,
       function (v) { return '★' + v; },
       function (v) { return { pink: v >= 4 }; });
 
+    var sortGroup = el('div', 'filter-group');
+    sortGroup.appendChild(el('h3', null, '並び順'));
+    var sortSel = el('select', 'sort-select');
+    [['updatedDesc', '更新が新しい順'], ['starsDesc', '星数が多い順'],
+     ['abilitiesDesc', '保持能力が多い順']].forEach(function (pair) {
+      var opt = el('option', null, pair[1]);
+      opt.value = pair[0];
+      if (f.sort === pair[0]) opt.selected = true;
+      sortSel.appendChild(opt);
+    });
+    sortSel.addEventListener('change', function () { f.sort = sortSel.value; rerender(); });
+    sortGroup.appendChild(sortSel);
+    panel.appendChild(sortGroup);
     // ロード側は最下部の検索ボタンなし（Muse版と同じ）
   }
 
@@ -1062,6 +1193,23 @@
       opt.value = name;
       dl.appendChild(opt);
     });
+    var ldl = document.getElementById('lord-search-names');
+    if (ldl) {
+      ldl.innerHTML = '';
+      var seen2 = {};
+      function addOpt(name) {
+        if (!name || seen2[name]) return;
+        seen2[name] = 1;
+        var o = document.createElement('option');
+        o.value = name;
+        ldl.appendChild(o);
+      }
+      state.lords.forEach(function (l) { l.abilities.forEach(addOpt); });
+      state.lords.forEach(function (l) { addOpt(l.lordName); });
+      state.lords.forEach(function (l) {
+        allSecrets(l).forEach(function (sec) { addOpt(sec.name); });
+      });
+    }
   }
 
   // 秘伝エディタ(本人/伝授元1/伝授元2)。OCR確認時はflags/candidates/移動先付き
@@ -1325,25 +1473,46 @@
     });
   }
 
-  function openLordForm(existing) {
-    var initial = existing ? clone(existing) : {
-      name: '', species: '', color: '', lordName: '', stars: 1, abilities: [],
-      memo: '', photo: null, totalPower: null
-    };
+  function openLordForm(existing, ocrInitial) {
+    refreshSecretNameDatalist();
+    var isOcr = !!ocrInitial;
+    var initial = existing ? clone(existing) : (ocrInitial || {
+      name: '', species: '', color: '', kind: 'ロード', lordName: '', stars: 1, abilities: [],
+      memo: '', photo: null, totalPower: null, hiden: [],
+      sources: [{ name: '', hiden: [] }, { name: '', hiden: [] }]
+    });
+    if (!initial.hiden) initial.hiden = [];
+    if (!initial.sources || initial.sources.length < 2) {
+      initial.sources = normalizeSources(initial);
+    }
     openModal(function (sheet, close) {
-      sheet.appendChild(el('h2', null, existing ? 'ロード記録を編集' : 'ロード記録を追加'));
+      sheet.appendChild(el('h2', null,
+        isOcr ? '読み取り結果の確認（ロード秘伝）' : existing ? 'ロード記録を編集' : 'ロード記録を追加'));
+      if (isOcr && ocrInitial.warnings && ocrInitial.warnings.length) {
+        var warn = el('div', 'warning-box');
+        ocrInitial.warnings.forEach(function (w) { warn.appendChild(el('div', null, '⚠ ' + w)); });
+        sheet.appendChild(warn);
+      }
+      if (isOcr) {
+        sheet.appendChild(el('p', 'form-note',
+          '赤く光っている行は読み取りが怪しいところです。保持能力は1行に1つずつ直せます。種族とオーラ色は自動判別できないので選んでください。'));
+      }
       var nameInput = textInput(initial.name, '個体の名前');
+      if (isOcr && ocrInitial.nameWarn) nameInput.classList.add('field-warn');
       sheet.appendChild(formRow('名前', nameInput));
       var powerInput = el('input');
       powerInput.type = 'number';
       powerInput.inputMode = 'numeric';
       powerInput.placeholder = '例: 45243';
       powerInput.value = initial.totalPower || '';
+      if (isOcr && ocrInitial.powerWarn) powerInput.classList.add('field-warn');
       sheet.appendChild(formRow('総合力（任意）', powerInput));
       var photoEd = photoEditor(initial.photo, initial.species);
       sheet.appendChild(formRow('個体写真（任意）', photoEd.element));
       var speciesSel = speciesPicker(initial.species);
       sheet.appendChild(formRow('種族', speciesSel.element));
+      var kindRadio = kindPicker(initial.kind || 'ロード');
+      sheet.appendChild(formRow('種別（副血統）', kindRadio.element));
       var colorRadio = colorPicker(initial.color);
       sheet.appendChild(formRow('オーラ色', colorRadio.element));
       var cols2 = el('div', 'form-cols');
@@ -1363,6 +1532,12 @@
       abilitiesInput.placeholder = '保持能力を1行に1つずつ入力';
       abilitiesInput.value = (initial.abilities || []).join('\n');
       sheet.appendChild(formRow('保持能力一覧', abilitiesInput));
+      var editor = secretEditor([
+        { title: '本人の秘伝', secrets: initial.hiden },
+        { title: '伝授元1体目', nameEditable: true, name: initial.sources[0].name, species: initial.sources[0].species, photo: initial.sources[0].photo, secrets: initial.sources[0].hiden },
+        { title: '伝授元2体目', nameEditable: true, name: initial.sources[1].name, species: initial.sources[1].species, photo: initial.sources[1].photo, secrets: initial.sources[1].hiden }
+      ], { allowMove: isOcr });
+      sheet.appendChild(editor.element);
       var memoInput = el('textarea');
       memoInput.rows = 2;
       memoInput.value = initial.memo || '';
@@ -1372,7 +1547,7 @@
       var actions = el('div', 'modal-actions');
       var cancel = el('button', 'btn', 'キャンセル');
       cancel.addEventListener('click', close);
-      var save = el('button', 'btn primary', '保存');
+      var save = el('button', 'btn primary', isOcr ? 'この内容で登録' : '保存');
       save.addEventListener('click', function () {
         var name = nameInput.value.trim();
         var missing = !name ? ['名前を入力してください。', nameInput]
@@ -1384,11 +1559,17 @@
           if (missing[1].focus) missing[1].focus({ preventScroll: true });
           return;
         }
+        var sections = editor.getSections();
         var record = normalizeLord({
           id: existing ? existing.id : uid(),
-          name: name, species: speciesSel.value, color: colorRadio.value,
+          name: name, species: speciesSel.value, color: colorRadio.value, kind: kindRadio.value,
           lordName: lordNameInput.value.trim(), stars: Number(starSel.value),
           abilities: abilitiesInput.value.split('\n'),
+          hiden: sections[0].secrets,
+          sources: [
+            { name: sections[1].name.trim(), species: sections[1].species, photo: sections[1].photo, hiden: sections[1].secrets },
+            { name: sections[2].name.trim(), species: sections[2].species, photo: sections[2].photo, hiden: sections[2].secrets }
+          ],
           memo: memoInput.value, photo: photoEd.photo,
           totalPower: powerInput.value === '' ? null : Number(powerInput.value),
           createdAt: existing ? existing.createdAt : Date.now(),
@@ -1427,18 +1608,28 @@
       document.head.appendChild(script);
     });
   }
-  function openOcrModal() {
+  function openOcrModal(mode) {
+    var isLord = mode === 'lord';
     openModal(function (sheet, close) {
-      sheet.appendChild(el('h2', null, 'スクリーンショットから登録'));
+      sheet.appendChild(el('h2', null,
+        isLord ? 'スクショからロード秘伝' : 'スクショから秘伝記録'));
       var guide = el('div', 'ocr-guide');
-      guide.innerHTML =
-        '<p>次の<b>4枚セット</b>を選ぶと、本人＋伝授元2体分の秘伝を読み取ります（複数選択できます）。</p>' +
-        '<ol>' +
-        '<li>モンスター詳細（伝授タブ）— 本人の秘伝</li>' +
-        '<li>秘伝一覧の最初 — 本人＋伝授元1体目</li>' +
-        '<li>秘伝一覧の続き — 伝授元1体目＋2体目</li>' +
-        '<li>秘伝一覧の最後 — 伝授元2体目の下まで</li>' +
-        '</ol>' +
+      guide.innerHTML = (isLord
+        ? '<p>次の<b>5枚セット</b>を選ぶと、本人＋伝授元2体分の秘伝と閃き能力（保持能力）を読み取って、ロード秘伝タブに登録できます（複数選択できます）。</p>' +
+          '<ol>' +
+          '<li>モンスター詳細（伝授タブ）— 本人の秘伝</li>' +
+          '<li>秘伝一覧の最初 — 本人＋伝授元1体目</li>' +
+          '<li>秘伝一覧の続き — 伝授元1体目＋2体目</li>' +
+          '<li>モンスター詳細（能力タブ）最初 — 閃き能力</li>' +
+          '<li>モンスター詳細（能力タブ）続き — 閃き能力の下まで</li>' +
+          '</ol>'
+        : '<p>次の<b>4枚セット</b>を選ぶと、本人＋伝授元2体分の秘伝を読み取ります（複数選択できます）。</p>' +
+          '<ol>' +
+          '<li>モンスター詳細（伝授タブ）— 本人の秘伝</li>' +
+          '<li>秘伝一覧の最初 — 本人＋伝授元1体目</li>' +
+          '<li>秘伝一覧の続き — 伝授元1体目＋2体目</li>' +
+          '<li>秘伝一覧の最後 — 伝授元2体目の下まで</li>' +
+          '</ol>') +
         '<p>秘伝が少ない個体は2〜3枚でも大丈夫です。重なって写っている分は自動で取り除きます。' +
         '秘伝一覧の名前の横のアイコンも拾って個体写真にします。' +
         '画像は外部に送信されず、この端末の中だけで読み取ります。</p>' +
@@ -1485,11 +1676,12 @@
         runOcr(Array.prototype.slice.call(fileInput.files), function (ratio, text) {
           barInner.style.width = Math.round(ratio * 100) + '%';
           progressText.textContent = text;
-        }).then(function (initial) {
+        }, isLord ? 'lord' : 'individual').then(function (initial) {
           ocrRunning = false;
           if (ocrCancelled) return;
           close();
-          openIndividualForm(null, initial);
+          if (isLord) openLordForm(null, initial);
+          else openIndividualForm(null, initial);
         }).catch(function (e) {
           ocrRunning = false;
           if (ocrCancelled) return;
@@ -1559,7 +1751,7 @@
       var key = d.name + '|' + d.category;
       if (!seen[key]) { seen[key] = 1; dict.push(d); }
     });
-    state.individuals.forEach(function (ind) {
+    state.individuals.concat(state.lords).forEach(function (ind) {
       allSecrets(ind).forEach(function (s) {
         var key = s.name + '|' + s.category;
         if (!seen[key]) { seen[key] = 1; dict.push({ name: s.name, category: s.category }); }
@@ -1567,7 +1759,24 @@
     });
     return dict;
   }
-  async function runOcr(files, onProgress) {
+  function buildAbilityDictionary() {
+    var seen = {}, dict = [];
+    (DATA.ABILITIES || []).forEach(function (a) {
+      if (!seen[a.name]) { seen[a.name] = 1; dict.push(a); }
+    });
+    state.lords.forEach(function (l) {
+      l.abilities.forEach(function (name) {
+        if (!seen[name]) {
+          seen[name] = 1;
+          dict.push({ name: name, tier: abilityKindClass(name) === 'foil' ? 'foil'
+            : abilityKindClass(name) === 'rank1' ? 'i' : 'ii' });
+        }
+      });
+    });
+    return dict;
+  }
+  async function runOcr(files, onProgress, mode) {
+    var isLord = mode === 'lord';
     var OCR = global.SecretOCR;
     onProgress(0.02, 'OCRエンジンを準備しています…（初回は数MBのダウンロードがあります）');
     await loadTesseractScript();
@@ -1590,15 +1799,26 @@
       return result.data.text.replace(/\s+/g, ' ').trim();
     }
     var dict = buildDictionary();
+    var abilityDict = buildAbilityDictionary();
     var imageResults = [];
+    var abilities = [];
+    var abilityFlagged = 0;
+    var abilityImages = 0;
     var totalCards = 0, doneCards = 0;
     var prepared = [];
     for (var fi = 0; fi < files.length; fi++) {
       if (ocrCancelled) throw new Error('キャンセルされました。');
       var img = await imageFileToPixels(files[fi]);
-      var det = OCR.detectCards(img);
-      prepared.push({ img: img, det: det, bands: OCR.detectBands(img) });
-      totalCards += det.cards.length;
+      var abilityCards = OCR.detectAbilityCards(img);
+      var isAbilityImage = abilityCards.length >= 6;
+      var det = isAbilityImage
+        ? { layout: 'detail', cards: [], partialBottom: false }
+        : OCR.detectCards(img);
+      prepared.push({
+        img: img, det: det, bands: OCR.detectBands(img),
+        abilityCards: isAbilityImage ? abilityCards : []
+      });
+      totalCards += det.cards.length + (isAbilityImage ? abilityCards.length : 0);
     }
     for (var i = 0; i < prepared.length; i++) {
       var p = prepared[i];
@@ -1647,6 +1867,25 @@
         if (OCR.shouldSkip(stars, best)) continue;
         cur.secrets.push(best);
       }
+      if (p.abilityCards.length) {
+        abilityImages++;
+        var pageAbilities = [];
+        for (var ai = 0; ai < p.abilityCards.length; ai++) {
+          if (ocrCancelled) throw new Error('キャンセルされました。');
+          var acard = p.abilityCards[ai];
+          var araw = await ocrCrop(OCR.cropAbilityForOcr(p.img, acard), 6);
+          var matched = OCR.matchAbility(araw, acard.tier, abilityDict);
+          doneCards++;
+          onProgress(0.12 + 0.85 * (totalCards ? doneCards / totalCards : 1),
+            '読み取り中… ' + (i + 1) + '/' + prepared.length + '枚目（能力 ' + doneCards + '/' + totalCards + '）');
+          if (matched.name) {
+            if (matched.flagged) abilityFlagged++;
+            pageAbilities.push(matched.name);
+          }
+        }
+        abilities = OCR.mergeAbilities(abilities, pageAbilities,
+          abilityDict.map(function (a) { return a.name; }));
+      }
       res.sections = sections.filter(function (sec) { return sec.secrets.length || sec.bandName; });
       if (!res.sections.length) {
         res.sections = [];
@@ -1654,7 +1893,7 @@
       imageResults.push(res);
     }
     var assembled = OCR.assemble(imageResults);
-    if (!assembled.selfSecrets.length && !assembled.sources[0].secrets.length) {
+    if (!assembled.selfSecrets.length && !assembled.sources[0].secrets.length && !abilities.length) {
       throw new Error('秘伝カードを読み取れませんでした。モンスター詳細（伝授タブ）か秘伝一覧のスクリーンショットを選んでください。');
     }
     var warnings = assembled.warnings.slice();
@@ -1678,8 +1917,24 @@
     assembled.selfSecrets.forEach(function (sec) {
       if (sec.category === 'モン類') speciesHint = sec.name;
     });
+    if (isLord && !abilityImages) {
+      warnings.push('閃き能力（能力タブ）のスクリーンショットが入っていないようです。保持能力は確認画面で手入力もできます。');
+    }
+    if (!isLord && abilityImages) {
+      warnings.push('能力タブのスクリーンショットは秘伝記録では使いませんでした（ロード秘伝のスクショ登録で読み取れます）。');
+    }
+    if (abilityFlagged) {
+      warnings.push('保持能力のうち' + abilityFlagged + '件は読み取りが怪しいので、確認画面で確かめてください。');
+    }
+    var ownLord = assembled.selfSecrets.filter(function (sec) {
+      return sec.category === 'ロード';
+    })[0];
     return {
-      name: assembled.name, species: '', color: '', kind: kind,
+      name: assembled.name, species: '', color: '',
+      kind: isLord ? 'ロード' : kind,
+      lordName: ownLord ? ownLord.name : '',
+      stars: ownLord ? ownLord.stars : 1,
+      abilities: abilities,
       totalPower: assembled.totalPower, memo: '', photo: assembled.icon || null,
       hiden: assembled.selfSecrets,
       sources: assembled.sources.map(function (src) {
@@ -1737,7 +1992,7 @@
               '件）を消して、読み込んだ内容に置き換えますか？')) return;
           state.individuals = imported.individuals;
           state.lords = imported.lords;
-          ui.openIds = {}; ui.lordOpenIds = {};
+          ui.openIds = {}; ui.lordOpenIds = {}; ui.lordViewIds = {};
           if (saveState()) { close(); renderIndividuals(); renderLords(); }
         });
         actions.appendChild(cancel);
@@ -1782,7 +2037,8 @@
     document.getElementById('view-lords').hidden = tab !== 'lords';
     document.getElementById('search-row-individuals').hidden = tab !== 'individuals';
     document.getElementById('search-row-lords').hidden = tab !== 'lords';
-    document.getElementById('btn-ocr').hidden = tab !== 'individuals';
+    document.getElementById('btn-ocr-individual').hidden = tab !== 'individuals';
+    document.getElementById('btn-ocr-lord').hidden = tab !== 'lords';
     document.getElementById('btn-add-individual').hidden = tab !== 'individuals';
     document.getElementById('btn-add-lord').hidden = tab !== 'lords';
   }
@@ -1796,6 +2052,7 @@
     renderViewMode();
     renderIndividuals();
     renderLords();
+    refreshSecretNameDatalist();
     updateStorageInfo();
     refreshFilterChrome();
 
@@ -1809,7 +2066,8 @@
         renderIndividuals();
       });
     });
-    document.getElementById('btn-ocr').addEventListener('click', openOcrModal);
+    document.getElementById('btn-ocr-individual').addEventListener('click', function () { openOcrModal('individual'); });
+    document.getElementById('btn-ocr-lord').addEventListener('click', function () { openOcrModal('lord'); });
     document.getElementById('btn-add-individual').addEventListener('click', function () { openIndividualForm(null); });
     document.getElementById('btn-add-lord').addEventListener('click', function () { openLordForm(null); });
 
@@ -1854,7 +2112,15 @@
       // 検索で一致したカードは自動で開く
       if (ui.lordApplied.search || ui.lordApplied.abilities.length) {
         state.lords.forEach(function (l) {
-          if (matchesLord(l, ui.lordApplied)) ui.lordOpenIds[l.id] = true;
+          if (!matchesLord(l, ui.lordApplied)) return;
+          ui.lordOpenIds[l.id] = true;
+          var q = ui.lordApplied.search.toLowerCase();
+          var abilityMatch = ui.lordApplied.abilities.length > 0 ||
+            (q && l.abilities.some(function (a) { return a.toLowerCase().indexOf(q) >= 0; }));
+          var secretMatch = q && allSecrets(l).some(function (sec) {
+            return sec.name.toLowerCase().indexOf(q) >= 0;
+          });
+          ui.lordViewIds[l.id] = abilityMatch && !secretMatch ? 'abilities' : 'secrets';
         });
       }
       renderLords();

@@ -254,6 +254,10 @@
   "category": "ロード"
  },
  {
+  "name": "皓白の先導者",
+  "category": "ロード"
+ },
+ {
   "name": "育成論",
   "category": "EXトレ"
  },
@@ -287,6 +291,10 @@
  },
  {
   "name": "遠距離技",
+  "category": "技"
+ },
+ {
+  "name": "遠距離技（白）",
   "category": "技"
  },
  {
@@ -362,12 +370,29 @@
   "category": "ノーブル"
  }
 ];
+  // 既知の閃き能力（保持能力）辞書。tier: foil=緑枠, ii=黄枠, i=青枠
+  var ABILITIES = [
+    { name: 'ストレイエイムフォイル', tier: 'foil' },
+    { name: 'ストレイアクセルフォイル', tier: 'foil' },
+    { name: 'ストレイブレイスフォイル', tier: 'foil' },
+    { name: 'ストレイアームドフォイル', tier: 'foil' },
+    { name: '花嫁の祝福II', tier: 'ii' },
+    { name: '古代トチカの教えII', tier: 'ii' },
+    { name: 'データ操作II', tier: 'ii' },
+    { name: '名医の教え・序', tier: 'ii' },
+    { name: 'ライラックの花II', tier: 'ii' },
+    { name: 'ワルキューレハントII', tier: 'ii' },
+    { name: 'ワルキューレアペンドII', tier: 'ii' },
+    { name: 'レッドアディションII', tier: 'ii' },
+    { name: '九つの目I', tier: 'i' },
+    { name: 'スペースアディションI', tier: 'i' }
+  ];
   global.SecretData = {
     SPECIES_GROUPS: SPECIES_GROUPS,
     SPECIES_ORDER: SPECIES_ORDER,
     SPECIES: SPECIES_ORDER.slice(),
     COLORS: COLORS, KINDS: KINDS, CATEGORIES: CATEGORIES,
-    BOSSMON_KNOWN: BOSSMON_KNOWN, DICTIONARY: DICTIONARY
+    BOSSMON_KNOWN: BOSSMON_KNOWN, DICTIONARY: DICTIONARY, ABILITIES: ABILITIES
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.SecretData;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -472,13 +472,142 @@
     };
   }
 
+
+  // ---- 閃き能力（保持能力）カード ----
+  // 詳細画面「能力」タブ: 2列カード。枠色はフォイル=緑、II=黄橙、I=青。
+  // カードの上下の枠線（色の濃い横線）を検出して行を復元する。
+  function isAbilityBorder(c) {
+    var r = c[0], g = c[1], b = c[2];
+    if (g > r + 25 && g > b + 25) return 'foil';            // 緑
+    if (r > 195 && g > 100 && g < 205 && b < 115 && r - g > 40) return 'ii'; // 黄橙
+    if (b > r + 18 && b > g + 3 && r > 80) return 'i';      // 青
+    return null;
+  }
+  function detectAbilityCards(img) {
+    var s = img.width / 921;
+    var cols = [[40, 445], [475, 880]].map(function (c) {
+      return [Math.round(c[0] * s), Math.round(c[1] * s)];
+    });
+    // 枠線らしい横線の行を集める（詳細パネル内だけ）
+    var yMin = Math.round(900 * s), yMax = Math.min(img.height, Math.round(1720 * s));
+    var lines = [];
+    for (var y = yMin; y < yMax; y++) {
+      var counts = { foil: 0, ii: 0, i: 0 }, tot = 0;
+      for (var x = Math.round(35 * s); x < 885 * s; x += 3) {
+        tot++;
+        var t = isAbilityBorder(px(img, x, y));
+        if (t) counts[t]++;
+      }
+      var best = Math.max(counts.foil, counts.ii, counts.i);
+      if (best > tot * 0.42) {
+        var tier = counts.foil === best ? 'foil' : counts.ii === best ? 'ii' : 'i';
+        lines.push({ y: y, tier: tier });
+      }
+    }
+    if (lines.length < 4) return [];
+    // 近い行を1本の線にまとめる
+    var clusters = [];
+    lines.forEach(function (l) {
+      var last = clusters[clusters.length - 1];
+      if (last && l.y - last.y1 <= 4 * s) { last.y1 = l.y; }
+      else clusters.push({ y0: l.y, y1: l.y, tier: l.tier });
+    });
+    var pitch = 106 * s, height = 86 * s;
+    // 線の位置から行の上端候補を作り、最も多く行がそろう並びを選ぶ
+    var bestRows = null;
+    clusters.forEach(function (cl) {
+      [cl.y0, cl.y0 - height].forEach(function (top0) {
+        var rows = [];
+        for (var top = top0; top < yMax; top += pitch) {
+          if (top < yMin - height) continue;
+          var hasTop = clusters.some(function (c) { return Math.abs(c.y0 - top) < 8 * s; });
+          var bottom = top + height;
+          var botCluster = clusters.filter(function (c) {
+            return Math.abs(c.y0 - bottom) < 10 * s;
+          })[0];
+          if (!hasTop && !botCluster) continue;
+          // 上端がパネル外（見切れ）でも下端と文字が見えれば拾う
+          if (bottom < yMin + 30 * s) continue;
+          rows.push({
+            y0: Math.round(top), y1: Math.round(bottom),
+            tier: botCluster ? botCluster.tier : null,
+            partial: !hasTop || !botCluster
+          });
+        }
+        var score = rows.filter(function (r) { return !r.partial; }).length * 2 + rows.length;
+        if (!bestRows || score > bestRows.score) bestRows = { rows: rows, score: score };
+      });
+    });
+    if (!bestRows || bestRows.rows.length < 2) return [];
+    var cards = [];
+    bestRows.rows.forEach(function (row) {
+      cols.forEach(function (col) {
+        cards.push({
+          x0: col[0], x1: col[1], y0: row.y0, y1: row.y1,
+          tier: row.tier, partial: row.partial, layout: 'ability'
+        });
+      });
+    });
+    return cards;
+  }
+  function cropAbilityForOcr(img, card) {
+    var s = img.width / 921;
+    var x0 = Math.round(card.x0 + 108 * s), x1 = Math.round(card.x1 - 8 * s);
+    var y0 = Math.round(card.y0 + 16 * s), y1 = Math.round(card.y1 - 14 * s);
+    return binarizeCrop(img, x0, y0, x1, y1, 2, function (r, g, b) {
+      return r < 150 && g < 125 && b < 100;
+    });
+  }
+  // 能力名の辞書照合。tier（枠色）が合う候補を優遇する
+  function matchAbility(ocrText, tier, dict) {
+    var t = norm(ocrText).replace(/11$/, 'II').replace(/1$/, 'I');
+    var scored = (dict || []).map(function (d) {
+      var dn = norm(d.name);
+      var score = t.length ? 1 - lev(t, dn) / Math.max(t.length, dn.length, 1) : 0;
+      if (tier) score += d.tier === tier ? 0.05 : -0.05;
+      return { name: d.name, tier: d.tier, score: Math.max(0, Math.min(1, score)) };
+    }).sort(function (a, b) { return b.score - a.score; });
+    var best = scored[0];
+    if (!best || best.score < 0.45) {
+      var raw = String(ocrText || '').replace(/\s+/g, '').trim();
+      return { name: raw, score: best ? best.score : 0, flagged: true };
+    }
+    return { name: best.name, score: best.score, flagged: best.score < 0.55 };
+  }
+  // 重なり撮影の能力リストを並びで照合してつなぐ。
+  // 同じ位置で読みが割れたら、辞書にある名前を優先する（誤読の生テキストを残さない）
+  function mergeAbilities(a, b, knownNames) {
+    a = (a || []).filter(Boolean);
+    b = (b || []).filter(Boolean);
+    if (!a.length) return b.slice();
+    if (!b.length) return a.slice();
+    var known = {};
+    (knownNames || []).forEach(function (n) { known[norm(n)] = 1; });
+    function pick(x, y) {
+      if (norm(x) === norm(y)) return x;
+      if (known[norm(x)] && !known[norm(y)]) return x;
+      if (known[norm(y)] && !known[norm(x)]) return y;
+      return x;
+    }
+    var pairs = alignLists(
+      a.map(function (n) { return { name: n }; }),
+      b.map(function (n) { return { name: n }; }));
+    var out = [];
+    pairs.forEach(function (pr) {
+      var name = pr.a && pr.b ? pick(pr.a.name, pr.b.name) : (pr.a || pr.b).name;
+      if (name && !out.some(function (x) { return norm(x) === norm(name); })) out.push(name);
+    });
+    return out;
+  }
+
   global.SecretOCR = {
     LAYOUTS: LAYOUTS, px: px, isCream: isCream,
     detectCards: detectCards, detectBands: detectBands, bandIconRect: bandIconRect, scrollbarInfo: scrollbarInfo,
     categoryGroupOf: categoryGroupOf, starsOf: starsOf,
     cropCardForOcr: cropCardForOcr, cropRegionForOcr: cropRegionForOcr,
     matchDictionary: matchDictionary, secretFromOcr: secretFromOcr,
-    mergeSecretLists: mergeSecretLists, listSimilarity: listSimilarity, shouldSkip: shouldSkip, assemble: assemble, norm: norm
+    mergeSecretLists: mergeSecretLists, detectAbilityCards: detectAbilityCards,
+    cropAbilityForOcr: cropAbilityForOcr, matchAbility: matchAbility, mergeAbilities: mergeAbilities, listSimilarity: listSimilarity, shouldSkip: shouldSkip, assemble: assemble, norm: norm
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.SecretOCR;
 })(typeof window !== 'undefined' ? window : globalThis);
