@@ -279,8 +279,7 @@ const state = {
   search: { child: SP_IDX['ピクシー'], mode: 'hand', slots: makeSlots(6) },
   ranking: { base: SP_IDX['ピクシー'], dir: 'child', target: 'all', order: 'desc',
              colors: ALL_COLORS.slice(), types: ALL_TYPES.slice(), selected: -1, subMode: 'gp' },
-  tyrant: { ver: 'both', side: 'f',
-            species: ['ピクシー', 'カワズモー', 'ピクシー', 'ハム', 'イルミネ', 'カワズモー'].map(s => SP_IDX[s]) },
+  tyrant: { ver: 'both', side: 'f', species: [-1, -1, -1, -1, -1, -1] },
   general: { children: new Set(), ver: 'single', judge: 'min',
              slotsA: makeSlots(3), slotsB: makeSlots(3), lordFixed: null, lastResults: [],
              cacheKey: '', cacheResults: [], lordCacheKey: '', lordCacheResults: [],
@@ -651,14 +650,24 @@ function renderRankingSub(pool) {
 }
 
 /* ---- タイラント ---- */
+function tyrantRequiredIdxs() {
+  const t = state.tyrant;
+  if (t.ver === 'both') return [0, 1, 2, 3, 4, 5];
+  const base = t.side === 'f' ? 0 : 3;
+  return [base, base + 1, base + 2];
+}
 function tyrantSelectHTML(idx, label) {
   const val = state.tyrant.species[idx];
-  return `<div class="slot-card has-condition is-fixed" data-action="open-tyrant" data-idx="${idx}"
+  const body = val >= 0
+    ? `<div class="slot-visual">${iconHTML(val, 36)}</div>
+    <div class="slot-main"><span class="slot-fixed-name">${spName(val)}</span>
+    <span class="slot-hint">タップして選ぶ</span></div>`
+    : `<div class="slot-visual"><span class="slot-plus" aria-hidden="true">＋</span><span class="slot-none">指定なし</span></div>
+    <div class="slot-main"><span class="slot-hint">タップして選ぶ</span></div>`;
+  return `<div class="slot-card${val >= 0 ? ' has-condition is-fixed' : ' is-unspecified'}" data-action="open-tyrant" data-idx="${idx}"
     data-label="${esc(label)}" role="button" tabindex="0" aria-label="${label}の枠をタップして種族を選ぶ">
     <div class="slot-title-row"><span class="slot-name">${label}</span></div>
-    <div class="slot-head"><div class="slot-visual">${iconHTML(val, 36)}</div>
-    <div class="slot-main"><span class="slot-fixed-name">${spName(val)}</span>
-    <span class="slot-hint">タップして選ぶ</span></div></div>
+    <div class="slot-head">${body}</div>
   </div>`;
 }
 function renderTyrant() {
@@ -670,12 +679,21 @@ function renderTyrant() {
   if (t.ver === 'both') {
     $('#tyrant-slots').innerHTML = slotsGridHTML(
       [0, 1, 2].map(i => tyrantSelectHTML(i, SIDE_LABELS_F[i])).join(''),
-      [3, 4, 5].map(i => tyrantSelectHTML(i, SIDE_LABELS_M[i])).join(''),
+      [3, 4, 5].map(i => tyrantSelectHTML(i, SIDE_LABELS_M[i - 3])).join(''),
       '父親側', '母親側');
   } else {
     const base = t.side === 'f' ? 0 : 3;
     const labels = t.side === 'f' ? SIDE_LABELS_F : SIDE_LABELS_M;
     $('#tyrant-slots').innerHTML = [0, 1, 2].map(i => tyrantSelectHTML(base + i, labels[i])).join('');
+  }
+  const required = tyrantRequiredIdxs();
+  const selectedCount = required.filter(i => t.species[i] >= 0).length;
+  $('#tyrant-count').textContent = ` ${selectedCount}/${required.length}選択中`;
+  $('#tyrant-reset').disabled = selectedCount === 0;
+  if (selectedCount < required.length) {
+    $('#tyrant-results').innerHTML = emptyHTML(t.ver === 'both'
+      ? '全枠を選択してください' : '指定する3体を選択してください');
+    return;
   }
   const bonus = bonusValue(state.sharedBonus);
   const [f, ff, fm, m, mf, mm] = t.species;
@@ -1333,8 +1351,10 @@ $('#lord-clear-fixed').addEventListener('click', () => {
   clearSlotConditions(state.lordSlots);
   renderLord();
 });
+/* リセットは表示中verの必須枠だけを未選択に戻す（Muse版と同じ）。
+   片親verでは反対側の選択を残し、版・指定する側・共通ボーナスも保持する。 */
 $('#tyrant-reset').addEventListener('click', () => {
-  state.tyrant.species = ['ピクシー', 'カワズモー', 'ピクシー', 'ハム', 'イルミネ', 'カワズモー'].map(s => SP_IDX[s]);
+  for (const i of tyrantRequiredIdxs()) state.tyrant.species[i] = -1;
   renderTyrant();
 });
 const lordBack = () => {

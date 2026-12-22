@@ -89,6 +89,7 @@ select{font-size:16px;font-weight:700;padding:8px 10px;border:1px solid var(--bo
   color:var(--text);font-size:14px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center}
 .btn.small{padding:6px 12px;min-height:36px;font-size:13px;margin-top:10px;border-radius:999px}
 .btn.danger{color:var(--danger);border-color:var(--danger)}
+.btn:disabled{opacity:.45;cursor:default}
 .file-btn{cursor:pointer}
 
 /* 色・種別チップ */
@@ -345,7 +346,7 @@ body.picker-open{overflow:hidden}
 .btn.is-on-btn{background:var(--accent);border-color:transparent;color:var(--on-accent)}
 .fold-clear-row{justify-content:flex-end}
 .fold-clear-row .btn.small{margin-top:6px}
-.title-btn{margin-top:0;margin-left:auto}
+.title-btn{margin-top:0;margin-left:auto;white-space:nowrap;flex:none}
 .hand-head{align-items:center}
 .hand-head .btn.small{margin-top:0}
 .ranking-order-row{align-items:center;margin:8px 0}
