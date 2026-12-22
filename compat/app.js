@@ -1,0 +1,1011 @@
+'use strict';
+/* LINEモンスターファーム 相性検索 WEB独立版
+   計算ロジックは純粋関数として切り出し、Nodeでも単体確認できるようにしている。 */
+const D = (typeof LMF_DATA !== 'undefined') ? LMF_DATA : require('./data.js');
+const SP = D.species;
+const SP_IDX = Object.fromEntries(SP.map((s, i) => [s, i]));
+const ZAN = SP_IDX['ザン'];
+const ALL_SPECIES = SP.map((_, i) => i);
+const ALL_COLORS = D.colors.map((_, i) => i);
+const ALL_TYPES = D.types.map((_, i) => i);
+
+function compat(a, b) { return D.compat[a][b]; } // a=若い世代(子/親), b=古い世代(親/祖父母)。父母相性は compat(父,母)
+function fmt(n) { return (Math.round(n * 10) / 10).toString().replace(/\.0$/, ''); }
+function bonusValue(b) {
+  return b.s3 * 12.5 + b.s2 * 5 + (D.nobleBonus[Math.max(0, Math.min(36, b.noble))] || 0);
+}
+function rankSymbol(v, half) {
+  const t = half ? [330, 307, 245, 187, 127.5] : [660, 614, 490, 374, 255];
+  if (v >= t[0]) return '王冠';
+  if (v >= t[1]) return '☆';
+  if (v >= t[2]) return '◎';
+  if (v >= t[3]) return '○';
+  if (v >= t[4]) return '△';
+  return '×';
+}
+function gpContribution(child, parent, gp) {
+  return Math.min(compat(parent, gp), compat(child, gp));
+}
+function sideScore(child, parent, g1, g2) {
+  return compat(child, parent) + gpContribution(child, parent, g1) + gpContribution(child, parent, g2);
+}
+function totalScore(child, f, ff, fm, m, mf, mm, bonus) {
+  return 224 + sideScore(child, f, ff, fm) + sideScore(child, m, mf, mm) + compat(f, m) + bonus;
+}
+
+/* 枠条件: {colors:[色index...], types:[種別index...], fixed:種族index or -1}
+   entries: [{sp,color,type}] 手持ち/実装全種。null は全血統（制限なし）。
+   種族固定は明示指定として候補範囲より優先する。 */
+function poolSpecies(slot, entries) {
+  if (slot.fixed >= 0) return [slot.fixed];
+  if (!entries) return ALL_SPECIES.slice();
+  const set = new Set();
+  for (const e of entries) {
+    if (slot.colors.includes(e.color) && slot.types.includes(e.type)) set.add(e.sp);
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+/* 相性検索: 祖父母枠は互いに独立なので、親ごとに各枠の最良祖父母を選べば最適。
+   父母ペア（順序なし）が同じ構成は最高の1組だけ残し、上位limit組を返す。 */
+function searchCombinations(child, pools, bonus, limit) {
+  limit = limit || 10;
+  function units(pPool, g1Pool, g2Pool) {
+    const out = [];
+    for (const p of pPool) {
+      let best1 = null, best2 = null;
+      for (const g of g1Pool) {
+        const c = gpContribution(child, p, g);
+        if (!best1 || c > best1.c) best1 = { g, c };
+      }
+      for (const g of g2Pool) {
+        const c = gpContribution(child, p, g);
+        if (!best2 || c > best2.c) best2 = { g, c };
+      }
+      if (!best1 || !best2) continue;
+      out.push({ p, g1: best1.g, g2: best2.g, c1: best1.c, c2: best2.c,
+                 parentCompat: compat(child, p),
+                 score: compat(child, p) + best1.c + best2.c });
+    }
+    return out;
+  }
+  const fUnits = units(pools[0], pools[1], pools[2]);
+  const mUnits = units(pools[3], pools[4], pools[5]);
+  const bestByPair = new Map();
+  for (const fu of fUnits) {
+    for (const mu of mUnits) {
+      const pc = compat(fu.p, mu.p);
+      const total = 224 + fu.score + mu.score + pc + bonus;
+      const key = Math.min(fu.p, mu.p) + '-' + Math.max(fu.p, mu.p);
+      const prev = bestByPair.get(key);
+      if (!prev || total > prev.total) {
+        bestByPair.set(key, { f: fu, m: mu, parentsCompat: pc, total });
+      }
+    }
+  }
+  return [...bestByPair.values()]
+    .sort((a, b) => b.total - a.total || a.f.p - b.f.p || a.m.p - b.m.p)
+    .slice(0, limit);
+}
+
+function judgedChildren(selected, zanExclude) {
+  const nonZan = selected.filter(c => c !== ZAN);
+  return (zanExclude && nonZan.length) ? nonZan : selected.slice();
+}
+function metricsOf(values) {
+  let min = Infinity, sum = 0;
+  for (const v of values) { if (v < min) min = v; sum += v; }
+  return { min, avg: values.length ? sum / values.length : 0 };
+}
+function sortByJudge(list, judge) {
+  const primary = judge === 'avg' ? 'avg' : 'min';
+  const secondary = judge === 'avg' ? 'min' : 'avg';
+  return list.sort((a, b) => b[primary] - a[primary] || b[secondary] - a[secondary]);
+}
+
+/* 汎用検索・片親3枠（完全列挙）。表示値 = 112 + 片側3枠 + ボーナス */
+function generalSingle(judged, pools, bonus, judge, limit) {
+  const out = [];
+  for (const p of pools[0]) for (const g1 of pools[1]) for (const g2 of pools[2]) {
+    const values = judged.map(c => 112 + sideScore(c, p, g1, g2) + bonus);
+    const mt = metricsOf(values);
+    out.push({ p, g1, g2, min: mt.min, avg: mt.avg });
+  }
+  return sortByJudge(out, judge).slice(0, limit || 20);
+}
+
+/* 汎用検索・両親6枠。片側の組み合わせを親ごとに上位へ絞ってから両側を組み合わせる
+   （候補が少ないときは絞らず完全列挙になる）。父母固定が無ければ父母相性は高い向き。 */
+function generalBoth(judged, poolsF, poolsM, bonus, judge, parentsFixed, limit) {
+  function sideUnits(pools) {
+    const byParent = new Map();
+    for (const p of pools[0]) for (const g1 of pools[1]) for (const g2 of pools[2]) {
+      const vec = judged.map(c => sideScore(c, p, g1, g2));
+      const mt = metricsOf(vec);
+      const unit = { p, g1, g2, vec, min: mt.min, avg: mt.avg };
+      if (!byParent.has(p)) byParent.set(p, []);
+      byParent.get(p).push(unit);
+    }
+    const keepPerParent = 24;
+    const units = [];
+    for (const list of byParent.values()) {
+      sortByJudge(list, judge);
+      units.push(...list.slice(0, list.length <= keepPerParent * 4 ? list.length : keepPerParent));
+    }
+    return units;
+  }
+  const fUnits = sideUnits(poolsF);
+  const mUnits = sideUnits(poolsM);
+  const bestByPair = new Map();
+  const primary = judge === 'avg' ? 'avg' : 'min';
+  const keep = limit || 20;
+  let threshold = -Infinity; // 現在のkeep位の値。これ未満は上位に入らないので打ち切る
+  let pairCount = 0;
+  for (const fu of fUnits) {
+    for (const mu of mUnits) {
+      let pc, swapped = false;
+      if (parentsFixed) {
+        pc = compat(fu.p, mu.p);
+      } else if (compat(mu.p, fu.p) > compat(fu.p, mu.p)) {
+        pc = compat(mu.p, fu.p); swapped = true;
+      } else {
+        pc = compat(fu.p, mu.p);
+      }
+      const base = 224 + pc + bonus;
+      let min = Infinity, sum = 0, pruned = false;
+      if (primary === 'avg') {
+        const avg = base + fu.avg + mu.avg;
+        if (avg < threshold) continue;
+        for (let i = 0; i < judged.length; i++) {
+          const v = base + fu.vec[i] + mu.vec[i];
+          if (v < min) min = v;
+        }
+        sum = avg * judged.length;
+      } else {
+        for (let i = 0; i < judged.length; i++) {
+          const v = base + fu.vec[i] + mu.vec[i];
+          if (v < min) {
+            min = v;
+            if (min < threshold) { pruned = true; break; }
+          }
+          sum += v;
+        }
+        if (pruned) continue;
+      }
+      const key = Math.min(fu.p, mu.p) + '-' + Math.max(fu.p, mu.p);
+      const cand = { f: swapped ? mu : fu, m: swapped ? fu : mu,
+                     parentsCompat: pc, min, avg: sum / judged.length };
+      const prev = bestByPair.get(key);
+      if (!prev || cand[primary] > prev[primary]) bestByPair.set(key, cand);
+      if (++pairCount % 8192 === 0 && bestByPair.size >= keep) {
+        const vals = [...bestByPair.values()].map(c => c[primary]).sort((a, b) => b - a);
+        threshold = vals[keep - 1];
+      }
+    }
+  }
+  return sortByJudge([...bestByPair.values()], judge).slice(0, keep);
+}
+
+/* ロード側: ノーブル側3体固定、ロード側3枠を完全列挙。
+   全体値 = 224 + 両側 + 父母相性(高い向き) + 汎用ボーナス + ロード側ボーナス */
+function lordSearch(nobleSide, judged, pools, bonusTotal, judge, limit) {
+  const out = [];
+  for (const p of pools[0]) for (const g1 of pools[1]) for (const g2 of pools[2]) {
+    const pcF = compat(nobleSide.p, p), pcM = compat(p, nobleSide.p);
+    const pc = Math.max(pcF, pcM);
+    const values = judged.map(c => 224
+      + sideScore(c, nobleSide.p, nobleSide.g1, nobleSide.g2)
+      + sideScore(c, p, g1, g2) + pc + bonusTotal);
+    const mt = metricsOf(values);
+    out.push({ p, g1, g2, parentsCompat: pc, nobleIsFather: pcF >= pcM,
+               min: mt.min, avg: mt.avg,
+               reach: values.filter(v => v >= 660).length });
+  }
+  return sortByJudge(out, judge || 'min').slice(0, limit || 20);
+}
+
+/* 色・種別選択の共通ルール:
+   全選択中に1つタップ→それだけ選択 / 全選択でないとき→追加・解除トグル
+   「全○」タップ→全選択⇔全解除 */
+function applyFilterTap(current, value, allValues) {
+  if (value === -1) return current.length === allValues.length ? [] : allValues.slice();
+  if (current.length === allValues.length) return [value];
+  return current.includes(value) ? current.filter(v => v !== value) : [...current, value].sort((a, b) => a - b);
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { D, SP, SP_IDX, ZAN, compat, fmt, bonusValue, rankSymbol,
+    gpContribution, sideScore, totalScore, poolSpecies, searchCombinations,
+    judgedChildren, generalSingle, generalBoth, lordSearch, applyFilterTap };
+}
+
+/* ================= UI ================= */
+if (typeof document !== 'undefined') {
+const $ = sel => document.querySelector(sel);
+const $$ = sel => [...document.querySelectorAll(sel)];
+const COLOR_HEX = ['#e53935', '#1e88e5', '#f9a825', '#43a047', '#ffffff', '#212121'];
+const IMPL_ENTRIES = D.implemented.map(([sp, color, type]) => ({ sp, color, type }));
+const LS_HAND = 'lmfCompat.hand.v1';
+const LS_SETTINGS = 'lmfCompat.settings.v1';
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function spName(i) { return esc(SP[i]) + (i === ZAN ? '<span class="est">推定（下限値）</span>' : ''); }
+function spOption(i) { return SP[i] + (i === ZAN ? '（推定（下限値））' : ''); }
+function dot(colorIdx) { return `<span class="dot" style="background:${COLOR_HEX[colorIdx]}"></span>`; }
+
+function makeSlot() { return { colors: ALL_COLORS.slice(), types: ALL_TYPES.slice(), fixed: -1 }; }
+function makeSlots(n) { return Array.from({ length: n }, makeSlot); }
+
+const state = {
+  tab: 'search',
+  scroll: {},
+  hand: [],               // [{sp,color,type}] index
+  handColor: 0,
+  sharedBonus: { s3: 0, s2: 0, noble: 0 },  // 相性検索・タイラント・汎用検索で共有
+  lordBonus: { s3: 0, s2: 0, noble: 0 },    // ロード側だけ別
+  search: { child: SP_IDX['ピクシー'], mode: 'hand', slots: makeSlots(6) },
+  ranking: { base: SP_IDX['ピクシー'], dir: 'child', target: 'all', order: 'desc',
+             colors: ALL_COLORS.slice(), types: ALL_TYPES.slice(), selected: -1, subMode: 'gp' },
+  tyrant: { ver: 'both', side: 'f',
+            species: ['ピクシー', 'カワズモー', 'ピクシー', 'ハム', 'イルミネ', 'カワズモー'].map(s => SP_IDX[s]) },
+  general: { children: new Set(), ver: 'single', judge: 'min',
+             slotsA: makeSlots(3), slotsB: makeSlots(3), lordFixed: null, lastResults: [] },
+  zanExclude: true,
+};
+const SEARCH_LABELS = ['父', '父祖父', '父祖母', '母', '母祖父', '母祖母'];
+const SIDE_LABELS_SINGLE = ['親', '祖父', '祖母'];
+const SIDE_LABELS_F = ['父', '父祖父', '父祖母'];
+const SIDE_LABELS_M = ['母', '母祖父', '母祖母'];
+
+/* ---- 保存 ---- */
+function saveHand() {
+  try { localStorage.setItem(LS_HAND, JSON.stringify(state.hand)); } catch (e) { /* 保存不可環境では無視 */ }
+}
+function loadHand() {
+  try {
+    const raw = localStorage.getItem(LS_HAND);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) {
+      state.hand = arr.filter(e => e && SP[e.sp] && D.colors[e.color] && D.types[e.type])
+        .map(e => ({ sp: e.sp, color: e.color, type: e.type }));
+    }
+  } catch (e) { /* 壊れた保存データは空で開始 */ }
+}
+function saveSettings() {
+  try { localStorage.setItem(LS_SETTINGS, JSON.stringify({ searchMode: state.search.mode })); } catch (e) {}
+}
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}');
+    if (['all', 'hand', 'impl'].includes(s.searchMode)) state.search.mode = s.searchMode;
+  } catch (e) {}
+}
+function handHas(sp, color, type) {
+  return state.hand.some(e => e.sp === sp && e.color === color && e.type === type);
+}
+
+/* ---- 共通部品 ---- */
+function filterRowHTML(scope, kind, selected) {
+  const isColor = kind === 'color';
+  const values = isColor ? ALL_COLORS : ALL_TYPES;
+  const names = isColor ? D.colors : D.types;
+  const label = isColor ? 'オーラ色' : '種別';
+  const allLabel = isColor ? '全色' : '全種別';
+  let html = `<div class="chip-row"><span class="chip-label">${label}</span>`;
+  html += `<button type="button" class="chip${selected.length === values.length ? ' is-on' : ''}" data-action="filter" data-scope="${scope}" data-kind="${kind}" data-value="-1">${allLabel}</button>`;
+  for (const v of values) {
+    html += `<button type="button" class="chip${selected.includes(v) ? ' is-on' : ''}" data-action="filter" data-scope="${scope}" data-kind="${kind}" data-value="${v}">${isColor ? dot(v) : ''}${names[v]}</button>`;
+  }
+  return html + '</div>';
+}
+function slotHTML(scope, slot, label, showFilters) {
+  let html = `<div class="slot-card"><div class="slot-head"><span class="slot-name">${label}</span>`;
+  html += `<label>種族固定 <select data-fixed-scope="${scope}">`;
+  html += `<option value="-1"${slot.fixed < 0 ? ' selected' : ''}>指定なし</option>`;
+  for (const i of ALL_SPECIES) {
+    html += `<option value="${i}"${slot.fixed === i ? ' selected' : ''}>${esc(spOption(i))}</option>`;
+  }
+  html += '</select></label>';
+  if (slot.fixed >= 0) html += `<button type="button" class="chip" data-action="clear-fixed" data-scope="${scope}">× 解除</button>`;
+  html += '</div>';
+  if (showFilters) {
+    html += filterRowHTML(scope, 'type', slot.types);
+    html += filterRowHTML(scope, 'color', slot.colors);
+  }
+  return html + '</div>';
+}
+function commonSelection(slots, kind) {
+  const key = kind === 'color' ? 'colors' : 'types';
+  const first = slots[0][key].join(',');
+  return slots.every(s => s[key].join(',') === first) ? slots[0][key] : null;
+}
+function bulkHTML(scope, slots) {
+  const types = commonSelection(slots, 'type');
+  const colors = commonSelection(slots, 'color');
+  let html = '<div class="bulk-box"><div class="bulk-title">一括絞り込み（選んだ時点で全枠に適用）';
+  if (!types || !colors) html += ' <span class="summary-note">枠ごとに異なります</span>';
+  html += '</div>';
+  html += filterRowHTML(scope, 'type', types || []);
+  html += filterRowHTML(scope, 'color', colors || []);
+  return html + '</div>';
+}
+function slotsNote(slots, showFilters) {
+  const fixed = slots.filter(s => s.fixed >= 0).length;
+  const parts = [];
+  if (fixed) parts.push(`固定${fixed}枠`);
+  if (showFilters) {
+    const types = commonSelection(slots, 'type');
+    const colors = commonSelection(slots, 'color');
+    if (!types || !colors) parts.push('枠ごとに条件あり');
+    else if (types.length < 3 || colors.length < 6) {
+      const bits = [];
+      if (types.length < 3) bits.push(types.length ? types.map(t => D.types[t]).join('・') : '種別なし');
+      if (colors.length < 6) bits.push(colors.length ? colors.map(c => D.colors[c]).join('・') : '色なし');
+      parts.push(bits.join('／'));
+    }
+  }
+  return parts.length ? '（' + parts.join('／') + '）' : '';
+}
+function bonusHTML(scope, b) {
+  const rows = [
+    ['s3', '共通秘伝III（1個+12.5）', 20, b.s3 * 12.5],
+    ['s2', '共通秘伝II（1個+5）', 20, b.s2 * 5],
+    ['noble', 'ノーブル星数合計', 36, D.nobleBonus[b.noble] || 0],
+  ];
+  let html = '';
+  for (const [key, name, max, plus] of rows) {
+    html += `<div class="bonus-row"><span class="bonus-name">${name}</span>
+      <span class="stepper">
+        <button type="button" data-action="bonus" data-scope="${scope}" data-key="${key}" data-delta="-1" aria-label="減らす">−</button>
+        <span class="val">${b[key]}</span>
+        <button type="button" data-action="bonus" data-scope="${scope}" data-key="${key}" data-delta="1" aria-label="増やす">＋</button>
+      </span>${plus ? `<span class="bonus-plus">+${fmt(plus)}</span>` : ''}</div>`;
+  }
+  const total = bonusValue(b);
+  html += `<div class="hint">ボーナス合計 ${total ? '+' + fmt(total) : 'なし'}</div>`;
+  return html;
+}
+function renderBonus() {
+  for (const el of $$('[data-bonus-ui]')) el.innerHTML = bonusHTML('shared', state.sharedBonus);
+  const total = bonusValue(state.sharedBonus);
+  for (const el of $$('[data-bonus-note]')) el.textContent = total ? `（+${fmt(total)}）` : '';
+  $('#lord-bonus-ui').innerHTML = bonusHTML('lord', state.lordBonus);
+  const lt = bonusValue(state.lordBonus);
+  $('#lord-bonus-note').textContent = lt ? `（+${fmt(lt)}）` : '';
+  $('#lord-bonus-hint').textContent = `汎用検索のボーナス +${fmt(total)} と合わせて全体値に加算します。`;
+}
+function zanHTML() {
+  return `<div class="chip-row">
+    <button type="button" class="chip${state.zanExclude ? ' is-on' : ''}" data-action="zan" data-value="exclude">判定から外す</button>
+    <button type="button" class="chip${!state.zanExclude ? ' is-on' : ''}" data-action="zan" data-value="include">判定に入れる</button>
+    </div><p class="hint">外している間もザンの相性値は表示しますが、最低値・平均・順位・王冠到達数・不足分はザン以外で判定します。ザンだけ選んだ場合はザンの値で判定します。</p>`;
+}
+function renderZan() {
+  for (const el of $$('[data-zan-ui]')) el.innerHTML = zanHTML();
+  for (const el of $$('[data-zan-note]')) el.textContent = state.zanExclude ? '判定から外す' : '判定に入れる';
+}
+function symbolHTML(v, half) {
+  const s = rankSymbol(v, half);
+  return `<span class="symbol${s === '王冠' ? ' crown' : ''}">${s === '王冠' ? '♛ 王冠' : s}</span>`;
+}
+function familySideHTML(labels, unit, child) {
+  const val = fn => child >= 0 ? `<span class="val">${fn()}</span>` : '';
+  return `<div class="side">
+    <div><span class="who">${labels[0]}</span> <span class="sp">${spName(unit.p)}</span>${val(() => fmt(compat(child, unit.p)))}</div>
+    <div><span class="who">${labels[1]}</span> <span class="sp">${spName(unit.g1)}</span>${val(() => '+' + fmt(gpContribution(child, unit.p, unit.g1)))}</div>
+    <div><span class="who">${labels[2]}</span> <span class="sp">${spName(unit.g2)}</span>${val(() => '+' + fmt(gpContribution(child, unit.p, unit.g2)))}</div>
+  </div>`;
+}
+function emptyHTML(msg) { return `<div class="empty">${msg}</div>`; }
+function setSegmented(id, attr, value) {
+  for (const btn of $$(`#${id} button`)) btn.classList.toggle('is-active', btn.dataset[attr] === value);
+}
+
+/* ---- 相性検索 ---- */
+function entriesForMode(mode) {
+  return mode === 'hand' ? state.hand : mode === 'impl' ? IMPL_ENTRIES : null;
+}
+function renderSearch() {
+  const s = state.search;
+  $('#search-child').value = String(s.child);
+  setSegmented('search-mode', 'mode', s.mode);
+  const showFilters = s.mode !== 'all';
+  $('#search-bulk').innerHTML = showFilters ? bulkHTML('search-bulk', s.slots) : '';
+  $('#search-slots').innerHTML = s.slots.map((slot, i) =>
+    slotHTML('search-slot-' + i, slot, SEARCH_LABELS[i], showFilters)).join('');
+  $('#search-slots-note').textContent = slotsNote(s.slots, showFilters);
+
+  const bonus = bonusValue(state.sharedBonus);
+  const pools = s.slots.map(slot => poolSpecies(slot, entriesForMode(s.mode)));
+  const results = pools.every(p => p.length)
+    ? searchCombinations(s.child, pools, bonus, 10) : [];
+
+  // 比較表示: 表示中モードの条件だけで計算。全血統ベストには種族固定だけ引き継ぐ。
+  const allPools = s.slots.map(slot => slot.fixed >= 0 ? [slot.fixed] : ALL_SPECIES.slice());
+  const allBest = searchCombinations(s.child, allPools, bonus, 1)[0];
+  const handPools = s.slots.map(slot => poolSpecies(
+    { colors: ALL_COLORS, types: ALL_TYPES, fixed: slot.fixed }, state.hand));
+  const handBest = handPools.every(p => p.length)
+    ? searchCombinations(s.child, handPools, bonus, 1)[0] : null;
+  const modeBest = results[0] || null;
+  let cmp;
+  if (s.mode === 'all') {
+    cmp = [['全血統ベスト', allBest && allBest.total], ['手持ちベスト', handBest && handBest.total],
+           ['差', handBest ? allBest.total - handBest.total : null]];
+  } else {
+    const label = s.mode === 'hand' ? '手持ちベスト' : '実装全種ベスト';
+    cmp = [[label, modeBest && modeBest.total], ['全血統ベスト', allBest.total],
+           ['差', modeBest ? allBest.total - modeBest.total : null]];
+  }
+  $('#search-compare').innerHTML = cmp.map(([k, v]) =>
+    `<div class="cmp"><div class="k">${k}</div><div class="v">${v == null ? '—' : fmt(v)}</div></div>`).join('');
+
+  if (!results.length) {
+    $('#search-results').innerHTML = emptyHTML(s.mode === 'hand' && !state.hand.length
+      ? '手持ちが未登録です。「手持ち登録」タブで登録するか、「全血統」モードで探してください。'
+      : '条件に合う候補がありません。枠の色・種別条件を見直してください。');
+    return;
+  }
+  $('#search-results').innerHTML = results.map((r, i) => `
+    <div class="card">
+      <div class="card-top"><span class="rank">${i + 1}位</span>
+        <span class="score">${fmt(r.total)}</span>${symbolHTML(r.total, false)}
+        <span class="card-sub">父母相性 ${fmt(r.parentsCompat)}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</span></div>
+      <div class="family">
+        ${familySideHTML(SIDE_LABELS_F, r.f, s.child)}
+        ${familySideHTML(SIDE_LABELS_M, r.m, s.child)}
+      </div>
+    </div>`).join('');
+}
+
+/* ---- 相性順位 ---- */
+function rankingPool() {
+  const r = state.ranking;
+  if (r.target === 'all') return ALL_SPECIES.slice();
+  return poolSpecies({ colors: r.colors, types: r.types, fixed: -1 }, state.hand);
+}
+function sortRows(rows) {
+  const dir = state.ranking.order === 'desc' ? -1 : 1;
+  return rows.sort((a, b) => dir * (a.value - b.value) || a.sp - b.sp);
+}
+function renderRanking() {
+  const r = state.ranking;
+  $('#ranking-base').value = String(r.base);
+  setSegmented('ranking-direction', 'dir', r.dir);
+  setSegmented('ranking-target', 'target', r.target);
+  setSegmented('ranking-order', 'order', r.order);
+  $('#ranking-filter').innerHTML = r.target === 'hand'
+    ? filterRowHTML('ranking', 'type', r.types) + filterRowHTML('ranking', 'color', r.colors)
+    : '';
+  const pool = rankingPool();
+  if (!pool.length) {
+    $('#ranking-results').innerHTML = emptyHTML(state.hand.length
+      ? '条件に合う手持ちがありません。' : '手持ちが未登録です。「手持ち登録」タブで登録してください。');
+    $('#ranking-sub').innerHTML = '';
+    return;
+  }
+  const rows = sortRows(pool.map(sp => ({
+    sp, value: r.dir === 'child' ? compat(r.base, sp) : compat(sp, r.base),
+  })));
+  $('#ranking-results').innerHTML = rows.map((row, i) => `
+    <button type="button" class="rank-row${row.sp === r.selected ? ' is-selected' : ''}" data-action="rank-select" data-sp="${row.sp}">
+      <span class="rank">${i + 1}</span><span class="sp">${spName(row.sp)}</span><span class="v">${fmt(row.value)}</span>
+    </button>`).join('');
+  renderRankingSub(pool);
+}
+function renderRankingSub(pool) {
+  const r = state.ranking;
+  const el = $('#ranking-sub');
+  if (r.selected < 0) { el.innerHTML = '<p class="hint">種族をタップすると、祖父母候補などが下に表示されます。</p>'; return; }
+  const sel = r.selected, base = r.base;
+  let rows = [];
+  if (r.subMode === 'gp') {
+    rows = pool.map(g => {
+      const withParent = compat(sel, g), withChild = compat(base, g);
+      const add = Math.min(withParent, withChild);
+      const cap = withParent < withChild ? '親側で頭打ち' : withParent > withChild ? '育成側で頭打ち' : '同値';
+      return { sp: g, value: add, detail: `親と${fmt(withParent)}／育成と${fmt(withChild)}／${cap}` };
+    });
+  } else if (r.subMode === 'parent') {
+    rows = pool.map(p => {
+      const withChild = compat(base, p);
+      const gpParent = compat(p, sel), gpChild = compat(base, sel);
+      const add = Math.min(gpParent, gpChild);
+      const cap = gpParent < gpChild ? '親−祖父母で頭打ち' : gpParent > gpChild ? '育成−祖父母で頭打ち' : '同値';
+      return { sp: p, value: withChild + add, detail: `育成と${fmt(withChild)}＋祖父母加算${fmt(add)}／${cap}`, tappable: true };
+    });
+  } else {
+    rows = pool.map(q => {
+      const withChild = compat(base, q);
+      const selFather = compat(sel, q), selMother = compat(q, sel);
+      const pc = Math.max(selFather, selMother);
+      const orient = selFather >= selMother ? '選択=父・候補=母' : '選択=母・候補=父';
+      return { sp: q, value: withChild + pc, detail: `育成と${fmt(withChild)}＋父母相性${fmt(pc)}／${orient}` };
+    });
+  }
+  sortRows(rows);
+  const titles = { gp: '祖父母候補（加算値順）', parent: '親候補（合計順、タップでその親の祖父母候補へ）', other: 'もう片方の親候補（合計順）' };
+  el.innerHTML = `<div class="sub-section">
+    <div class="section-title">育成：${spName(base)}／選択：${spName(sel)}</div>
+    <div class="segmented" id="ranking-submode">
+      <button type="button" data-action="rank-submode" data-mode="gp" class="${r.subMode === 'gp' ? 'is-active' : ''}">親→祖父母</button>
+      <button type="button" data-action="rank-submode" data-mode="parent" class="${r.subMode === 'parent' ? 'is-active' : ''}">祖父母→親</button>
+      <button type="button" data-action="rank-submode" data-mode="other" class="${r.subMode === 'other' ? 'is-active' : ''}">もう片方の親</button>
+    </div>
+    <p class="hint">${titles[r.subMode]}</p>
+    ${rows.map((row, i) => row.tappable
+      ? `<button type="button" class="rank-row" data-action="rank-parent" data-sp="${row.sp}">
+           <span class="rank">${i + 1}</span><span class="sp">${spName(row.sp)}<br><span class="detail">${row.detail}</span></span><span class="v">${fmt(row.value)}</span></button>`
+      : `<div class="rank-row"><span class="rank">${i + 1}</span><span class="sp">${spName(row.sp)}<br><span class="detail">${row.detail}</span></span><span class="v">${fmt(row.value)}</span></div>`
+    ).join('')}
+  </div>`;
+}
+
+/* ---- タイラント ---- */
+function tyrantSelectHTML(idx, label) {
+  const val = state.tyrant.species[idx];
+  let html = `<div class="slot-card"><div class="slot-head"><span class="slot-name">${label}</span><select data-tyrant-slot="${idx}">`;
+  for (const i of ALL_SPECIES) html += `<option value="${i}"${i === val ? ' selected' : ''}>${esc(spOption(i))}</option>`;
+  return html + '</select></div></div>';
+}
+function renderTyrant() {
+  const t = state.tyrant;
+  setSegmented('tyrant-ver', 'ver', t.ver);
+  $('#tyrant-side').hidden = t.ver !== 'single';
+  setSegmented('tyrant-side', 'side', t.side);
+  if (t.ver === 'both') {
+    $('#tyrant-slots').innerHTML =
+      '<div class="class-label">父側</div>' + [0, 1, 2].map(i => tyrantSelectHTML(i, SIDE_LABELS_F[i])).join('') +
+      '<div class="class-label">母側</div>' + [3, 4, 5].map(i => tyrantSelectHTML(i, SIDE_LABELS_M[i])).join('');
+  } else {
+    const base = t.side === 'f' ? 0 : 3;
+    const labels = t.side === 'f' ? SIDE_LABELS_F : SIDE_LABELS_M;
+    $('#tyrant-slots').innerHTML = [0, 1, 2].map(i => tyrantSelectHTML(base + i, labels[i])).join('');
+  }
+  const bonus = bonusValue(state.sharedBonus);
+  const [f, ff, fm, m, mf, mm] = t.species;
+  const rows = ALL_SPECIES.map(child => {
+    if (t.ver === 'both') {
+      const total = totalScore(child, f, ff, fm, m, mf, mm, bonus);
+      const gp = gpContribution(child, f, ff) + gpContribution(child, f, fm)
+               + gpContribution(child, m, mf) + gpContribution(child, m, mm);
+      return { sp: child, value: total,
+               detail: `父と${fmt(compat(child, f))}・母と${fmt(compat(child, m))}・父母${fmt(compat(f, m))}・祖父母+${fmt(gp)}` };
+    }
+    const base = t.side === 'f' ? 0 : 3;
+    const [p, g1, g2] = [t.species[base], t.species[base + 1], t.species[base + 2]];
+    const value = 112 + sideScore(child, p, g1, g2) + bonus;
+    return { sp: child, value,
+             detail: `親と${fmt(compat(child, p))}・祖父母+${fmt(gpContribution(child, p, g1) + gpContribution(child, p, g2))}` };
+  }).sort((a, b) => b.value - a.value || a.sp - b.sp);
+  $('#tyrant-results').innerHTML =
+    `<p class="hint">${t.ver === 'both' ? '子血統ランキング（全体値）' : '子血統ランキング（片親表示：112＋片側＋ボーナス）'}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</p>` +
+    rows.map((row, i) => `
+      <div class="rank-row"><span class="rank">${i + 1}</span>
+        <span class="sp">${spName(row.sp)}<br><span class="detail">${row.detail}</span></span>
+        ${symbolHTML(row.value, t.ver === 'single')}<span class="v">${fmt(row.value)}</span></div>`).join('');
+}
+
+/* ---- 汎用検索 ---- */
+function renderGeneralPicker() {
+  const g = state.general;
+  const selected = [...g.children];
+  $('#general-child-count').textContent = `（${selected.length}/34種選択中）`;
+  let html = `<div class="chip-row">
+    <button type="button" class="chip${selected.length === 34 ? ' is-on' : ''}" data-action="child-all">全選択</button>`;
+  for (const cls of D.classes) {
+    const idxs = cls.species.map(s => SP_IDX[s]);
+    const count = idxs.filter(i => g.children.has(i)).length;
+    html += `<button type="button" class="chip${count === idxs.length ? ' is-on' : ''}" data-action="child-class" data-class="${esc(cls.name)}">${esc(cls.name)} ${count}/${idxs.length}</button>`;
+  }
+  html += '</div>';
+  for (const cls of D.classes) {
+    html += `<div class="class-label">${esc(cls.name)}</div><div class="child-grid">`;
+    for (const s of cls.species) {
+      const i = SP_IDX[s];
+      html += `<button type="button" class="chip${g.children.has(i) ? ' is-on' : ''}" data-action="child-toggle" data-sp="${i}">${spName(i)}</button>`;
+    }
+    html += '</div>';
+  }
+  $('#general-child-picker').innerHTML = html;
+}
+function valueChipsHTML(children, valueOf, reachAt) {
+  return '<div class="value-chips">' + children.map(c => {
+    const v = valueOf(c);
+    return `<span class="value-chip${v >= reachAt ? ' reach' : ''}">${spName(c)}<b>${fmt(v)}</b></span>`;
+  }).join('') + '</div>';
+}
+function renderGeneral() {
+  const g = state.general;
+  renderGeneralPicker();
+  setSegmented('general-ver', 'ver', g.ver);
+  setSegmented('general-judge', 'judge', g.judge);
+  renderZan();
+  const activeSlots = g.ver === 'single' ? g.slotsA : [...g.slotsA, ...g.slotsB];
+  $('#general-bulk').innerHTML = bulkHTML('general-bulk', activeSlots);
+  let slotsHtml = '';
+  if (g.ver === 'single') {
+    slotsHtml = g.slotsA.map((slot, i) => slotHTML('general-a-' + i, slot, SIDE_LABELS_SINGLE[i], true)).join('');
+  } else {
+    slotsHtml = '<div class="class-label">父側</div>' +
+      g.slotsA.map((slot, i) => slotHTML('general-a-' + i, slot, SIDE_LABELS_F[i], true)).join('') +
+      '<div class="class-label">母側</div>' +
+      g.slotsB.map((slot, i) => slotHTML('general-b-' + i, slot, SIDE_LABELS_M[i], true)).join('');
+  }
+  $('#general-slots').innerHTML = slotsHtml;
+  $('#general-slots-note').textContent = slotsNote(activeSlots, true);
+
+  const selected = [...g.children].sort((a, b) => a - b);
+  if (!selected.length) {
+    $('#general-results').innerHTML = emptyHTML('子血統を選んでください。選んだ全部に広く相性が取れる手持ちの組み合わせを探します。');
+    g.lastResults = [];
+    return;
+  }
+  const judged = judgedChildren(selected, state.zanExclude);
+  const bonus = bonusValue(state.sharedBonus);
+  const poolsA = g.slotsA.map(slot => poolSpecies(slot, state.hand));
+  const poolsB = g.slotsB.map(slot => poolSpecies(slot, state.hand));
+  const needPools = g.ver === 'single' ? poolsA : [...poolsA, ...poolsB];
+  if (!needPools.every(p => p.length)) {
+    $('#general-results').innerHTML = emptyHTML(state.hand.length
+      ? '条件に合う手持ちがありません。枠の色・種別条件を見直してください。'
+      : '手持ちが未登録です。「手持ち登録」タブで登録してください。');
+    g.lastResults = [];
+    return;
+  }
+  if (g.ver === 'single') {
+    const results = generalSingle(judged, poolsA, bonus, g.judge, 20);
+    g.lastResults = results;
+    $('#general-results').innerHTML =
+      '<p class="hint">片親表示（112＋片側＋ボーナス）。カードをタップすると、その組み合わせをノーブル側に固定してロード側で王冠を狙う画面が開きます。</p>' +
+      results.map((r, i) => `
+      <div class="card tappable" data-action="general-card" data-index="${i}" role="button" tabindex="0">
+        <div class="card-top"><span class="rank">${i + 1}位</span>
+          <span class="card-sub">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, true)}
+          <span class="card-sub">平均 ${fmt(r.avg)}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</span></div>
+        <div class="card-sub">親 ${spName(r.p)}／祖父 ${spName(r.g1)}／祖母 ${spName(r.g2)}</div>
+        ${valueChipsHTML(selected, c => 112 + sideScore(c, r.p, r.g1, r.g2) + bonus, 330)}
+      </div>`).join('');
+  } else {
+    const parentsFixed = g.slotsA[0].fixed >= 0 || g.slotsB[0].fixed >= 0;
+    const results = generalBoth(judged, poolsA, poolsB, bonus, g.judge, parentsFixed, 20);
+    g.lastResults = [];
+    $('#general-results').innerHTML =
+      `<p class="hint">全体値（224＋両側＋父母相性＋ボーナス）${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</p>` +
+      results.map((r, i) => `
+      <div class="card">
+        <div class="card-top"><span class="rank">${i + 1}位</span>
+          <span class="card-sub">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, false)}
+          <span class="card-sub">平均 ${fmt(r.avg)}／父母相性 ${fmt(r.parentsCompat)}</span></div>
+        ${valueChipsHTML(selected, c => 224 + sideScore(c, r.f.p, r.f.g1, r.f.g2)
+          + sideScore(c, r.m.p, r.m.g1, r.m.g2) + r.parentsCompat + bonus, 660)}
+        <div class="family">
+          ${familySideHTML(SIDE_LABELS_F, r.f, -1)}
+          ${familySideHTML(SIDE_LABELS_M, r.m, -1)}
+        </div>
+      </div>`).join('');
+  }
+}
+
+/* ---- ロード側 ---- */
+function renderLord() {
+  const g = state.general;
+  const fixed = g.lordFixed;
+  if (!fixed) return;
+  renderZan();
+  renderBonus();
+  const selected = fixed.children;
+  const judged = judgedChildren(selected, state.zanExclude);
+  $('#lord-fixed').innerHTML =
+    `<strong>ノーブル側（固定）</strong>：親 ${spName(fixed.p)}／祖父 ${spName(fixed.g1)}／祖母 ${spName(fixed.g2)}<br>` +
+    `<span class="card-sub">子血統：${selected.map(c => spName(c)).join('、')}</span>`;
+  $('#lord-bulk').innerHTML = bulkHTML('lord-bulk', state.lordSlots);
+  $('#lord-slots').innerHTML = state.lordSlots.map((slot, i) =>
+    slotHTML('lord-slot-' + i, slot, SIDE_LABELS_SINGLE[i], true)).join('');
+  $('#lord-slots-note').textContent = slotsNote(state.lordSlots, true);
+
+  const pools = state.lordSlots.map(slot => poolSpecies(slot, state.hand));
+  if (!pools.every(p => p.length)) {
+    $('#lord-results').innerHTML = emptyHTML(state.hand.length
+      ? '条件に合う手持ちがありません。枠の色・種別条件を見直してください。'
+      : '手持ちが未登録です。「手持ち登録」タブで登録してください。');
+    return;
+  }
+  const bonusTotal = bonusValue(state.sharedBonus) + bonusValue(state.lordBonus);
+  const results = lordSearch(fixed, judged, pools, bonusTotal, 'min', 20);
+  $('#lord-results').innerHTML = results.map((r, i) => {
+    const shortage = 660 - r.min;
+    const shortageText = shortage <= 0
+      ? '全血統で王冠到達'
+      : `あと${fmt(shortage)}で全血統王冠（追加の共通III×${Math.ceil(shortage / 12.5)}個分）`;
+    return `
+    <div class="card">
+      <div class="card-top"><span class="rank">${i + 1}位</span>
+        <span class="card-sub">最低値</span><span class="score">${fmt(r.min)}</span>${symbolHTML(r.min, false)}
+        <span class="card-sub">平均 ${fmt(r.avg)}／王冠到達 ${r.reach}/${judged.length}血統</span></div>
+      <div class="card-sub">${shortageText}／父母相性 ${fmt(r.parentsCompat)}（ノーブル側=${r.nobleIsFather ? '父' : '母'}）</div>
+      <div class="card-sub">ロード側：親 ${spName(r.p)}／祖父 ${spName(r.g1)}／祖母 ${spName(r.g2)}</div>
+      ${valueChipsHTML(selected, c => 224 + sideScore(c, fixed.p, fixed.g1, fixed.g2)
+        + sideScore(c, r.p, r.g1, r.g2) + r.parentsCompat + bonusTotal, 660)}
+    </div>`;
+  }).join('');
+}
+state.lordSlots = makeSlots(3);
+
+/* ---- 手持ち登録 ---- */
+function renderHand() {
+  $('#hand-count').textContent = `（${state.hand.length}件登録中）`;
+  $('#hand-colors').innerHTML = D.colors.map((name, c) => {
+    const count = state.hand.filter(e => e.color === c).length;
+    return `<button type="button" class="chip${state.handColor === c ? ' is-on' : ''}" data-action="hand-color" data-color="${c}">${dot(c)}${name} ${count}</button>`;
+  }).join('');
+  let html = '';
+  for (const cls of D.classes) {
+    html += `<div class="class-label">${esc(cls.name)}</div>`;
+    for (const s of cls.species) {
+      const sp = SP_IDX[s];
+      html += `<div class="hand-species"><span class="sp">${spName(sp)}</span>`;
+      for (const t of ALL_TYPES) {
+        const on = handHas(sp, state.handColor, t);
+        html += `<button type="button" class="chip${on ? ' is-on' : ''}" data-action="hand-toggle" data-sp="${sp}" data-type="${t}">${D.types[t]}</button>`;
+      }
+      html += '</div>';
+    }
+  }
+  $('#hand-grid').innerHTML = html;
+}
+function handExportData() {
+  return {
+    app: 'lmf-compat-web',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    hand: state.hand
+      .slice()
+      .sort((a, b) => a.color - b.color || a.sp - b.sp || a.type - b.type)
+      .map(e => ({ species: SP[e.sp], color: D.colors[e.color], type: D.types[e.type] })),
+  };
+}
+function parseHandImport(obj) {
+  const arr = Array.isArray(obj) ? obj : obj && obj.hand;
+  if (!Array.isArray(arr)) throw new Error('hand配列がありません');
+  const out = [];
+  const seen = new Set();
+  for (const e of arr) {
+    const sp = typeof e.species === 'number' ? e.species : SP_IDX[e.species];
+    const color = typeof e.color === 'number' ? e.color : D.colors.indexOf(e.color);
+    const type = typeof e.type === 'number' ? e.type : D.types.indexOf(e.type);
+    if (!SP[sp] || !D.colors[color] || !D.types[type]) {
+      throw new Error(`読み取れない項目があります: ${JSON.stringify(e)}`);
+    }
+    const key = `${sp}-${color}-${type}`;
+    if (!seen.has(key)) { seen.add(key); out.push({ sp, color, type }); }
+  }
+  return out;
+}
+
+/* ---- イベント ---- */
+function slotsForScope(scope) {
+  if (scope === 'search-bulk') return state.search.slots;
+  if (scope.startsWith('search-slot-')) return [state.search.slots[+scope.slice(12)]];
+  if (scope === 'general-bulk') {
+    return state.general.ver === 'single' ? state.general.slotsA
+      : [...state.general.slotsA, ...state.general.slotsB];
+  }
+  if (scope.startsWith('general-a-')) return [state.general.slotsA[+scope.slice(10)]];
+  if (scope.startsWith('general-b-')) return [state.general.slotsB[+scope.slice(10)]];
+  if (scope === 'lord-bulk') return state.lordSlots;
+  if (scope.startsWith('lord-slot-')) return [state.lordSlots[+scope.slice(10)]];
+  return [];
+}
+function renderActive() {
+  renderBonus();
+  if (state.tab === 'search') renderSearch();
+  else if (state.tab === 'ranking') renderRanking();
+  else if (state.tab === 'tyrant') renderTyrant();
+  else if (state.tab === 'general') {
+    if (state.general.lordFixed && !$('#lord-main').hidden) renderLord();
+    else renderGeneral();
+  } else if (state.tab === 'hand') renderHand();
+}
+function switchTab(tab) {
+  state.scroll[state.tab] = window.scrollY;
+  state.tab = tab;
+  for (const btn of $$('#tabs .tab')) btn.classList.toggle('is-active', btn.dataset.tab === tab);
+  for (const panel of $$('.panel')) panel.classList.toggle('is-active', panel.id === 'panel-' + tab);
+  renderActive();
+  window.scrollTo(0, state.scroll[tab] || 0);
+}
+
+document.addEventListener('click', ev => {
+  const tabBtn = ev.target.closest('#tabs .tab');
+  if (tabBtn) { switchTab(tabBtn.dataset.tab); return; }
+
+  const seg = ev.target.closest('.segmented button');
+  if (seg && !seg.dataset.action) {
+    const id = seg.parentElement.id;
+    if (id === 'search-mode') { state.search.mode = seg.dataset.mode; saveSettings(); renderSearch(); }
+    else if (id === 'ranking-direction') { state.ranking.dir = seg.dataset.dir; renderRanking(); }
+    else if (id === 'ranking-target') { state.ranking.target = seg.dataset.target; renderRanking(); }
+    else if (id === 'ranking-order') { state.ranking.order = seg.dataset.order; renderRanking(); }
+    else if (id === 'tyrant-ver') { state.tyrant.ver = seg.dataset.ver; renderTyrant(); }
+    else if (id === 'tyrant-side') { state.tyrant.side = seg.dataset.side; renderTyrant(); }
+    else if (id === 'general-ver') { state.general.ver = seg.dataset.ver; renderGeneral(); }
+    else if (id === 'general-judge') { state.general.judge = seg.dataset.judge; renderGeneral(); }
+    return;
+  }
+
+  const el = ev.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+
+  if (action === 'filter') {
+    const scope = el.dataset.scope, kind = el.dataset.kind, value = +el.dataset.value;
+    const allValues = kind === 'color' ? ALL_COLORS : ALL_TYPES;
+    const key = kind === 'color' ? 'colors' : 'types';
+    if (scope === 'ranking') {
+      state.ranking[key] = applyFilterTap(state.ranking[key], value, allValues);
+      renderRanking();
+    } else if (scope.endsWith('-bulk')) {
+      const slots = slotsForScope(scope);
+      const common = commonSelection(slots, kind);
+      const next = applyFilterTap(common || [], value, allValues);
+      for (const slot of slots) slot[key] = next.slice(); // 種族固定は残る
+      renderActive();
+    } else {
+      const slot = slotsForScope(scope)[0];
+      slot[key] = applyFilterTap(slot[key], value, allValues);
+      renderActive();
+    }
+  } else if (action === 'clear-fixed') {
+    slotsForScope(el.dataset.scope)[0].fixed = -1;
+    renderActive();
+  } else if (action === 'bonus') {
+    const b = el.dataset.scope === 'lord' ? state.lordBonus : state.sharedBonus;
+    const max = el.dataset.key === 'noble' ? 36 : 20;
+    b[el.dataset.key] = Math.max(0, Math.min(max, b[el.dataset.key] + (+el.dataset.delta)));
+    renderActive();
+  } else if (action === 'zan') {
+    state.zanExclude = el.dataset.value === 'exclude';
+    renderActive();
+  } else if (action === 'rank-select') {
+    state.ranking.selected = +el.dataset.sp;
+    renderRanking();
+  } else if (action === 'rank-submode') {
+    state.ranking.subMode = el.dataset.mode;
+    renderRanking();
+  } else if (action === 'rank-parent') {
+    state.ranking.selected = +el.dataset.sp;
+    state.ranking.subMode = 'gp';
+    renderRanking();
+  } else if (action === 'child-all') {
+    const g = state.general;
+    g.children = g.children.size === 34 ? new Set() : new Set(ALL_SPECIES);
+    renderGeneral();
+  } else if (action === 'child-class') {
+    const g = state.general;
+    const cls = D.classes.find(c => c.name === el.dataset.class);
+    const idxs = cls.species.map(s => SP_IDX[s]);
+    if (g.children.size === 34) {
+      g.children = new Set(idxs);
+    } else if (idxs.every(i => g.children.has(i))) {
+      for (const i of idxs) g.children.delete(i);
+    } else {
+      for (const i of idxs) g.children.add(i);
+    }
+    renderGeneral();
+  } else if (action === 'child-toggle') {
+    const g = state.general;
+    const sp = +el.dataset.sp;
+    if (g.children.size === 34) g.children = new Set([sp]);
+    else if (g.children.has(sp)) g.children.delete(sp);
+    else g.children.add(sp);
+    renderGeneral();
+  } else if (action === 'general-card') {
+    const r = state.general.lastResults[+el.dataset.index];
+    if (!r) return;
+    state.general.lordFixed = {
+      p: r.p, g1: r.g1, g2: r.g2,
+      children: [...state.general.children].sort((a, b) => a - b),
+    };
+    $('#general-main').hidden = true;
+    $('#lord-main').hidden = false;
+    renderLord();
+    window.scrollTo(0, 0);
+  } else if (action === 'hand-color') {
+    state.handColor = +el.dataset.color;
+    renderHand();
+  } else if (action === 'hand-toggle') {
+    const sp = +el.dataset.sp, type = +el.dataset.type, color = state.handColor;
+    if (handHas(sp, color, type)) {
+      state.hand = state.hand.filter(e => !(e.sp === sp && e.color === color && e.type === type));
+    } else {
+      state.hand.push({ sp, color, type });
+    }
+    saveHand();
+    renderHand();
+  }
+});
+
+document.addEventListener('keydown', ev => {
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.action === 'general-card') {
+    ev.preventDefault();
+    ev.target.click();
+  }
+});
+
+document.addEventListener('change', ev => {
+  const el = ev.target;
+  if (el.id === 'search-child') { state.search.child = +el.value; renderSearch(); }
+  else if (el.id === 'ranking-base') { state.ranking.base = +el.value; renderRanking(); }
+  else if (el.dataset && el.dataset.fixedScope) {
+    slotsForScope(el.dataset.fixedScope)[0].fixed = +el.value;
+    renderActive();
+  } else if (el.dataset && el.dataset.tyrantSlot !== undefined) {
+    state.tyrant.species[+el.dataset.tyrantSlot] = +el.value;
+    renderTyrant();
+  } else if (el.id === 'hand-import') {
+    const file = el.files && el.files[0];
+    if (!file) return;
+    file.text().then(text => {
+      const entries = parseHandImport(JSON.parse(text));
+      if (state.hand.length && !confirm(`現在の手持ち${state.hand.length}件を、読み込む${entries.length}件で置き換えますか？`)) return;
+      state.hand = entries;
+      saveHand();
+      renderHand();
+      $('#hand-io-note').textContent = `${entries.length}件を読み込みました。`;
+    }).catch(err => {
+      $('#hand-io-note').textContent = '読み込みに失敗しました: ' + err.message;
+    }).finally(() => { el.value = ''; });
+  }
+});
+
+$('#search-clear-fixed').addEventListener('click', () => {
+  for (const slot of state.search.slots) slot.fixed = -1;
+  renderSearch();
+});
+$('#general-clear-fixed').addEventListener('click', () => {
+  for (const slot of [...state.general.slotsA, ...state.general.slotsB]) slot.fixed = -1;
+  renderGeneral();
+});
+$('#lord-clear-fixed').addEventListener('click', () => {
+  for (const slot of state.lordSlots) slot.fixed = -1;
+  renderLord();
+});
+$('#lord-back').addEventListener('click', () => {
+  $('#lord-main').hidden = true;
+  $('#general-main').hidden = false;
+  renderGeneral();
+});
+$('#hand-export').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(handExportData(), null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'lmf-hand.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  $('#hand-io-note').textContent = `${state.hand.length}件を書き出しました。`;
+});
+$('#hand-clear').addEventListener('click', () => {
+  if (!state.hand.length) return;
+  if (!confirm(`手持ち${state.hand.length}件をすべて削除しますか？`)) return;
+  state.hand = [];
+  saveHand();
+  renderHand();
+  $('#hand-io-note').textContent = '手持ちを全削除しました。';
+});
+
+/* ---- 初期化 ---- */
+function populateSpeciesSelect(id, value) {
+  const el = $(id);
+  el.innerHTML = ALL_SPECIES.map(i => `<option value="${i}">${esc(spOption(i))}</option>`).join('');
+  el.value = String(value);
+}
+loadHand();
+loadSettings();
+populateSpeciesSelect('#search-child', state.search.child);
+populateSpeciesSelect('#ranking-base', state.ranking.base);
+renderBonus();
+renderZan();
+renderSearch();
+}

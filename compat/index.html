@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LINEモンスターファーム 相性検索</title>
+<meta name="description" content="LINEモンスターファームの相性検索・相性順位・タイラント・汎用検索。手持ちはブラウザ内に保存。">
+<meta name="theme-color" content="#b7791f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='42' fill='%23b7791f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="app-header">
+  <h1>相性検索</h1>
+  <span class="header-sub">LINEモンスターファーム</span>
+</header>
+
+<nav class="tabs" id="tabs" aria-label="画面切り替え">
+  <button type="button" data-tab="search" class="tab is-active">相性検索</button>
+  <button type="button" data-tab="ranking" class="tab">相性順位</button>
+  <button type="button" data-tab="tyrant" class="tab">タイラント</button>
+  <button type="button" data-tab="general" class="tab">汎用検索</button>
+  <button type="button" data-tab="hand" class="tab">手持ち登録</button>
+</nav>
+
+<main>
+  <!-- 相性検索 -->
+  <section id="panel-search" class="panel is-active">
+    <div class="row wrap gap">
+      <label class="field grow">育てたい種族
+        <select id="search-child"></select>
+      </label>
+    </div>
+    <div class="segmented" id="search-mode" role="group" aria-label="候補範囲">
+      <button type="button" data-mode="all">全血統</button>
+      <button type="button" data-mode="hand">手持ち</button>
+      <button type="button" data-mode="impl">実装全種</button>
+    </div>
+    <details class="fold" id="search-slots-fold">
+      <summary>枠条件・種族固定 <span class="summary-note" id="search-slots-note"></span></summary>
+      <div id="search-bulk"></div>
+      <div id="search-slots"></div>
+      <button type="button" class="btn small" id="search-clear-fixed">固定を全枠解除</button>
+    </details>
+    <details class="fold" id="search-bonus-fold">
+      <summary>ボーナス <span class="summary-note" data-bonus-note></span></summary>
+      <div data-bonus-ui></div>
+    </details>
+    <div id="search-compare" class="compare-bar"></div>
+    <div id="search-results" class="results"></div>
+  </section>
+
+  <!-- 相性順位 -->
+  <section id="panel-ranking" class="panel">
+    <div class="row wrap gap">
+      <label class="field grow">基準種族
+        <select id="ranking-base"></select>
+      </label>
+    </div>
+    <div class="segmented" id="ranking-direction" role="group" aria-label="見る方向">
+      <button type="button" data-dir="child">育てる種族から見る</button>
+      <button type="button" data-dir="parent">親にする種族から見る</button>
+    </div>
+    <div class="row wrap gap">
+      <div class="segmented small-seg" id="ranking-target" role="group" aria-label="対象">
+        <button type="button" data-target="all">全部</button>
+        <button type="button" data-target="hand">手持ち</button>
+      </div>
+      <div class="segmented small-seg" id="ranking-order" role="group" aria-label="並び順">
+        <button type="button" data-order="desc">高い順</button>
+        <button type="button" data-order="asc">低い順</button>
+      </div>
+    </div>
+    <div id="ranking-filter"></div>
+    <div id="ranking-results" class="results"></div>
+    <div id="ranking-sub"></div>
+  </section>
+
+  <!-- タイラント -->
+  <section id="panel-tyrant" class="panel">
+    <div class="segmented" id="tyrant-ver" role="group" aria-label="タイラントの種類">
+      <button type="button" data-ver="both">両親ver</button>
+      <button type="button" data-ver="single">片親ver</button>
+    </div>
+    <div class="segmented" id="tyrant-side" role="group" aria-label="片親の側" hidden>
+      <button type="button" data-side="f">父側</button>
+      <button type="button" data-side="m">母側</button>
+    </div>
+    <div id="tyrant-slots"></div>
+    <details class="fold">
+      <summary>ボーナス <span class="summary-note" data-bonus-note></span></summary>
+      <div data-bonus-ui></div>
+    </details>
+    <div id="tyrant-results" class="results"></div>
+  </section>
+
+  <!-- 汎用検索 -->
+  <section id="panel-general" class="panel">
+    <div id="general-main">
+      <div class="section-title">子血統を選ぶ <span class="summary-note" id="general-child-count"></span></div>
+      <div id="general-child-picker"></div>
+      <div class="row wrap gap">
+        <div class="segmented small-seg" id="general-ver" role="group" aria-label="枠数">
+          <button type="button" data-ver="single">片親3枠</button>
+          <button type="button" data-ver="both">両親6枠</button>
+        </div>
+        <div class="segmented small-seg" id="general-judge" role="group" aria-label="判定">
+          <button type="button" data-judge="min">最低値優先</button>
+          <button type="button" data-judge="avg">平均優先</button>
+        </div>
+      </div>
+      <details class="fold" id="general-zan-fold">
+        <summary>ザン（推定）の扱い：<span data-zan-note></span></summary>
+        <div data-zan-ui></div>
+      </details>
+      <details class="fold">
+        <summary>枠条件・種族固定 <span class="summary-note" id="general-slots-note"></span></summary>
+        <div id="general-bulk"></div>
+        <div id="general-slots"></div>
+        <button type="button" class="btn small" id="general-clear-fixed">固定を全枠解除</button>
+      </details>
+      <details class="fold">
+        <summary>ボーナス <span class="summary-note" data-bonus-note></span></summary>
+        <div data-bonus-ui></div>
+      </details>
+      <div id="general-results" class="results"></div>
+    </div>
+    <div id="lord-main" hidden>
+      <button type="button" class="btn small" id="lord-back">← 汎用検索に戻る</button>
+      <div class="section-title">ロード側で王冠を狙う</div>
+      <div id="lord-fixed" class="note-box"></div>
+      <details class="fold" id="lord-zan-fold">
+        <summary>ザン（推定）の扱い：<span data-zan-note></span></summary>
+        <div data-zan-ui></div>
+      </details>
+      <details class="fold">
+        <summary>ロード側の枠条件・種族固定 <span class="summary-note" id="lord-slots-note"></span></summary>
+        <div id="lord-bulk"></div>
+        <div id="lord-slots"></div>
+        <button type="button" class="btn small" id="lord-clear-fixed">固定を全枠解除</button>
+      </details>
+      <details class="fold">
+        <summary>ロード側ボーナス <span class="summary-note" id="lord-bonus-note"></span></summary>
+        <div id="lord-bonus-ui"></div>
+        <p class="hint" id="lord-bonus-hint"></p>
+      </details>
+      <div id="lord-results" class="results"></div>
+    </div>
+  </section>
+
+  <!-- 手持ち登録 -->
+  <section id="panel-hand" class="panel">
+    <div class="row wrap gap">
+      <div class="section-title grow">手持ち <span class="summary-note" id="hand-count"></span></div>
+    </div>
+    <p class="hint">オーラ色ごとに、持っている種族のレア／ノーブル／ロードをタップして登録します（有無だけ）。この端末のブラウザ内に保存されます。</p>
+    <div id="hand-colors" class="chip-row" role="group" aria-label="オーラ色"></div>
+    <div id="hand-grid"></div>
+    <div class="section-title">書き出し／読み込み</div>
+    <div class="row wrap gap">
+      <button type="button" class="btn" id="hand-export">JSON書き出し</button>
+      <label class="btn file-btn">JSON読み込み
+        <input type="file" id="hand-import" accept="application/json,.json" hidden>
+      </label>
+      <button type="button" class="btn danger" id="hand-clear">手持ちを全削除</button>
+    </div>
+    <p class="hint" id="hand-io-note"></p>
+  </section>
+</main>
+
+<footer>
+  <details class="fold">
+    <summary>使い方・計算式・ランク目安・出典</summary>
+    <div class="footer-body">
+      <p><strong>計算式</strong>：224＋子と父の相性＋子と母の相性＋父母相性＋祖父母4体分＋ボーナス。祖父母1体分は「親との相性」と「子との相性」の小さい方。父母相性は向きで値が変わるため、通常は高い向きを自動採用します（枠で父・母を指定したときだけ方向固定）。</p>
+      <p><strong>ボーナス</strong>：共通秘伝III 1個 +12.5、共通秘伝II 1個 +5、ノーブル星数合計に応じた加算（★1で+8.5、★18で+106、★36で+170など）。</p>
+      <p><strong>ランク目安（全体値）</strong>：660以上 王冠／614以上 ☆／490以上 ◎／374以上 ○／255以上 △。片親表示（112＋片側＋ボーナス）では330以上 王冠／307以上 ☆／245以上 ◎／187以上 ○／127.5以上 △。</p>
+      <p><strong>ザン</strong>：相性データ元に無いため、下限値による推定値を使っています（名前の横に「推定（下限値）」と表示）。汎用検索とロード側画面では、判定から外す／入れるを切り替えられます。</p>
+      <p><strong>データ保存</strong>：手持ちはこのブラウザのlocalStorageに保存されます。端末やブラウザを変えると引き継がれないため、JSON書き出しでバックアップしてください。</p>
+      <p><strong>出典・基準日</strong>：相性値は「LMF 相性検索ツール」（oginginlmftv2.github.io/lmf-tools）の公開データから取得（2026-12-22取得、33血統分）。実装全種は「LINEモンスターファーム徹底攻略」のモンスター一覧373種から副血統レア／ノーブル／ロードの組み合わせ104通りを抽出（2026-12-22取得）。非公式の個人用ツールです。</p>
+    </div>
+  </details>
+</footer>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
