@@ -532,6 +532,7 @@ function renderRanking() {
     ? filterRowHTML('ranking', 'type', r.types) + filterRowHTML('ranking', 'color', r.colors)
     : '';
   const pool = rankingPool();
+  $('#ranking-count').textContent = `対象 ${pool.length}種族`;
   if (!pool.length) {
     $('#ranking-results').innerHTML = emptyHTML(state.hand.length
       ? '条件に合う手持ちがありません。' : '手持ちが未登録です。「手持ち登録」タブで登録してください。');
@@ -614,6 +615,7 @@ function renderTyrant() {
   const t = state.tyrant;
   setSegmented('tyrant-ver', 'ver', t.ver);
   $('#tyrant-side').hidden = t.ver !== 'single';
+  $('#tyrant-side-label').hidden = t.ver !== 'single';
   setSegmented('tyrant-side', 'side', t.side);
   if (t.ver === 'both') {
     $('#tyrant-slots').innerHTML = slotsGridHTML(
@@ -653,9 +655,12 @@ function renderTyrant() {
 function renderGeneralPicker() {
   const g = state.general;
   const selected = [...g.children];
-  $('#general-child-count').textContent = `${selected.length}/34種選択中`;
-  let html = '<div class="class-grid">';
-  html += `<button type="button" class="class-btn${selected.length === 34 ? ' is-on' : selected.length ? ' is-partial' : ''}" data-action="child-all"><span class="class-name">全選択</span><span class="class-count">${selected.length}/34種</span></button>`;
+  let html = `<div class="child-head"><div class="child-head-title">気に入っている子血統を選ぶ（複数選択）<span class="summary-note">${selected.length}血統選択中</span></div>
+    <div class="child-head-btns">
+      <button type="button" class="btn small${selected.length === 34 ? ' is-on-btn' : ''}" data-action="child-all">全選択</button>
+      <button type="button" class="btn small" data-action="child-clear">選択を解除</button>
+    </div></div>
+    <div class="class-label">モン類でまとめて選択</div><div class="class-grid">`;
   for (const cls of D.classes) {
     const idxs = cls.species.map(s => SP_IDX[s]);
     const count = idxs.filter(i => g.children.has(i)).length;
@@ -687,7 +692,8 @@ function renderGeneral() {
   $('#general-bulk').innerHTML = bulkHTML('general-bulk', activeSlots);
   let slotsHtml = '';
   if (g.ver === 'single') {
-    slotsHtml = g.slotsA.map((slot, i) => slotHTML('general-a-' + i, slot, SIDE_LABELS_SINGLE[i], true)).join('');
+    slotsHtml = `<div class="trio-slots"><div class="trio-parent">${slotHTML('general-a-0', g.slotsA[0], SIDE_LABELS_SINGLE[0], true)}</div>
+      <div class="trio-gps">${slotHTML('general-a-1', g.slotsA[1], SIDE_LABELS_SINGLE[1], true)}${slotHTML('general-a-2', g.slotsA[2], SIDE_LABELS_SINGLE[2], true)}</div></div>`;
   } else {
     slotsHtml = slotsGridHTML(
       g.slotsA.map((slot, i) => slotHTML('general-a-' + i, slot, SIDE_LABELS_F[i], true)).join(''),
@@ -773,8 +779,8 @@ function renderLord() {
     '<div class="note-title">ノーブル側（固定）</div>' + trioHTML(fixed, SIDE_LABELS_SINGLE) +
     `<div class="lord-children"><span class="card-sub">子血統：</span>${selected.map(c => spWithIcon(c, 24)).join('')}</div>`;
   $('#lord-bulk').innerHTML = bulkHTML('lord-bulk', state.lordSlots);
-  $('#lord-slots').innerHTML = state.lordSlots.map((slot, i) =>
-    slotHTML('lord-slot-' + i, slot, SIDE_LABELS_SINGLE[i], true)).join('');
+  $('#lord-slots').innerHTML = `<div class="trio-slots"><div class="trio-parent">${slotHTML('lord-slot-0', state.lordSlots[0], SIDE_LABELS_SINGLE[0], true)}</div>
+    <div class="trio-gps">${slotHTML('lord-slot-1', state.lordSlots[1], SIDE_LABELS_SINGLE[1], true)}${slotHTML('lord-slot-2', state.lordSlots[2], SIDE_LABELS_SINGLE[2], true)}</div></div>`;
   $('#lord-slots-note').textContent = slotsNote(state.lordSlots, true);
 
   const pools = state.lordSlots.map(slot => poolSpecies(slot, state.hand));
@@ -820,7 +826,7 @@ function updateHandTabCount() {
 }
 function renderHand() {
   updateHandTabCount();
-  $('#hand-count').textContent = `${state.hand.length}件登録中`;
+  $('#hand-count').textContent = `${state.hand.length}件（有無のみ・個数なし）`;
   $('#hand-colors').innerHTML = D.colors.map((name, c) => {
     const count = state.hand.filter(e => e.color === c).length;
     return `<button type="button" class="hand-color${state.handColor === c ? ' is-on' : ''}" data-action="hand-color" data-color="${c}"><span class="hand-color-top">${dot(c)}${name}</span><span class="hand-color-count">${count}件</span></button>`;
@@ -1010,6 +1016,9 @@ document.addEventListener('click', ev => {
     const g = state.general;
     g.children = g.children.size === 34 ? new Set() : new Set(ALL_SPECIES);
     renderGeneral();
+  } else if (action === 'child-clear') {
+    state.general.children = new Set();
+    renderGeneral();
   } else if (action === 'child-class') {
     const g = state.general;
     const cls = D.classes.find(c => c.name === el.dataset.class);
@@ -1085,24 +1094,42 @@ document.addEventListener('change', ev => {
   }
 });
 
+function clearSlotConditions(slots) {
+  for (const slot of slots) {
+    slot.fixed = -1;
+    slot.colors = ALL_COLORS.slice();
+    slot.types = ALL_TYPES.slice();
+  }
+}
 $('#search-clear-fixed').addEventListener('click', () => {
-  for (const slot of state.search.slots) slot.fixed = -1;
+  clearSlotConditions(state.search.slots);
+  renderSearch();
+});
+$('#search-swap-parents').addEventListener('click', () => {
+  const s = state.search.slots;
+  state.search.slots = [s[3], s[4], s[5], s[0], s[1], s[2]];
   renderSearch();
 });
 $('#general-clear-fixed').addEventListener('click', () => {
-  for (const slot of [...state.general.slotsA, ...state.general.slotsB]) slot.fixed = -1;
+  clearSlotConditions([...state.general.slotsA, ...state.general.slotsB]);
   renderGeneral();
 });
 $('#lord-clear-fixed').addEventListener('click', () => {
-  for (const slot of state.lordSlots) slot.fixed = -1;
+  clearSlotConditions(state.lordSlots);
   renderLord();
 });
-$('#lord-back').addEventListener('click', () => {
+$('#tyrant-reset').addEventListener('click', () => {
+  state.tyrant.species = ['ピクシー', 'カワズモー', 'ピクシー', 'ハム', 'イルミネ', 'カワズモー'].map(s => SP_IDX[s]);
+  renderTyrant();
+});
+const lordBack = () => {
   $('#lord-main').hidden = true;
   $('#general-main').hidden = false;
   renderGeneral();
   window.scrollTo(0, state.general.scrollBeforeLord || 0);
-});
+};
+$('#lord-back').addEventListener('click', lordBack);
+$('#lord-back-bottom').addEventListener('click', lordBack);
 $('#hand-export').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(handExportData(), null, 2)], { type: 'application/json' });
   const a = document.createElement('a');

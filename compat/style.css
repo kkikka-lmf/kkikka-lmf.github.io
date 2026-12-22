@@ -303,7 +303,7 @@ div.rank-row{cursor:default}
   .parent-name{font-size:14px;letter-spacing:-.5px}
   .gp-name{font-size:13px;letter-spacing:-.5px}
 }
-@media (min-width:560px){ .class-grid{grid-template-columns:repeat(7,1fr)} }
+
 
 /* 種族アイコン選択 */
 .species-head-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;
@@ -332,3 +332,20 @@ body.picker-open{overflow:hidden}
 .picker-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
 .picker-grid .species-cell{min-height:76px}
 @media (max-width:380px){ .picker-grid{gap:4px} .picker-grid .species-cell{min-height:68px;padding:5px 1px} }
+
+/* Muse版の要素順に合わせた部品 */
+.child-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 2px}
+.child-head-title{font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px;flex:1;min-width:200px}
+.child-head-btns{display:flex;gap:6px}
+.child-head-btns .btn.small{margin-top:0}
+.btn.is-on-btn{background:var(--accent);border-color:transparent;color:var(--on-accent)}
+.fold-clear-row{justify-content:flex-end}
+.fold-clear-row .btn.small{margin-top:6px}
+.title-btn{margin-top:0;margin-left:auto}
+.hand-head{align-items:center}
+.hand-head .btn.small{margin-top:0}
+.ranking-order-row{align-items:center;margin:8px 0}
+.trio-slots{display:flex;flex-direction:column;gap:8px}
+.trio-parent{width:50%;margin:0 auto}
+.trio-gps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media (max-width:430px){ .trio-parent{width:62%} }

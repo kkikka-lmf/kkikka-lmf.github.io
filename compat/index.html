@@ -37,13 +37,17 @@
       <button type="button" data-mode="impl">実装全種</button>
     </div>
     <details class="fold" id="search-slots-fold">
-      <summary><span>枠条件・種族固定</span><span class="summary-note" id="search-slots-note"></span></summary>
+      <summary><span>枠ごとの条件・固定枠（任意）</span><span class="summary-note" id="search-slots-note"></span></summary>
+      <p class="hint">枠ごとに種別・オーラ色で絞り込んだり、種族で固定したりできます。</p>
       <div id="search-bulk"></div>
       <div id="search-slots"></div>
-      <button type="button" class="btn small" id="search-clear-fixed">固定を全枠解除</button>
+      <div class="row wrap gap">
+        <button type="button" class="btn small" id="search-swap-parents">⇅ 父母入れ替え</button>
+        <button type="button" class="btn small" id="search-clear-fixed">全枠の条件を解除</button>
+      </div>
     </details>
     <details class="fold" id="search-bonus-fold">
-      <summary><span>ボーナス</span><span class="bonus-note" data-bonus-note></span></summary>
+      <summary><span>共通秘伝・加算値（任意）</span><span class="bonus-note" data-bonus-note></span></summary>
       <div data-bonus-ui></div>
     </details>
     <div id="search-compare" class="compare-bar"></div>
@@ -52,10 +56,16 @@
 
   <!-- 相性順位 -->
   <section id="panel-ranking" class="panel">
+    <div class="field-label">ランキング対象</div>
+    <div class="segmented seg-ring" id="ranking-target" role="group" aria-label="対象">
+      <button type="button" data-target="all">全部</button>
+      <button type="button" data-target="hand">手持ち</button>
+    </div>
+    <div id="ranking-filter"></div>
     <div class="species-select-card">
       <img id="ranking-base-icon" class="sp-icon icon-48" src="icons/pixie.jpg" alt="ピクシー">
-      <button type="button" class="species-head-btn grow" data-action="pick-ranking-base" aria-label="基準種族をアイコンで選ぶ">
-        <span class="field-label">基準種族</span>
+      <button type="button" class="species-head-btn grow" data-action="pick-ranking-base" aria-label="基準にする種族をアイコンで選ぶ">
+        <span class="field-label">基準にする種族</span>
         <span class="species-head-name"><span id="ranking-base-name">ピクシー</span><span class="pick-arrow">▾</span></span>
       </button>
     </div>
@@ -63,17 +73,13 @@
       <button type="button" data-dir="child">育てる種族から見る</button>
       <button type="button" data-dir="parent">親にする種族から見る</button>
     </div>
-    <div class="row wrap gap">
-      <div class="segmented seg-ring small-seg" id="ranking-target" role="group" aria-label="対象">
-        <button type="button" data-target="all">全部</button>
-        <button type="button" data-target="hand">手持ち</button>
-      </div>
+    <div class="row wrap gap ranking-order-row">
       <div class="segmented seg-pill small-seg" id="ranking-order" role="group" aria-label="並び順">
         <button type="button" data-order="desc">高い順</button>
         <button type="button" data-order="asc">低い順</button>
       </div>
+      <span class="summary-note" id="ranking-count"></span>
     </div>
-    <div id="ranking-filter"></div>
     <div id="ranking-results" class="results"></div>
     <div id="ranking-sub"></div>
   </section>
@@ -84,13 +90,17 @@
       <button type="button" data-ver="both">両親ver</button>
       <button type="button" data-ver="single">片親ver</button>
     </div>
+    <p class="hint">親・祖父母を指定すると、相性の良い子血統のランキングが出ます。</p>
+    <div class="field-label" id="tyrant-side-label" hidden>指定する側</div>
     <div class="segmented seg-ring" id="tyrant-side" role="group" aria-label="片親の側" hidden>
-      <button type="button" data-side="f">父側</button>
-      <button type="button" data-side="m">母側</button>
+      <button type="button" data-side="f">父側を指定</button>
+      <button type="button" data-side="m">母側を指定</button>
     </div>
+    <div class="section-title"><span>親・祖父母を指定（全枠必須）</span><button type="button" class="btn small title-btn" id="tyrant-reset">リセット</button></div>
     <div id="tyrant-slots"></div>
+    <p class="hint">同じ種族を複数の枠に指定することもできます。</p>
     <details class="fold">
-      <summary><span>ボーナス</span><span class="bonus-note" data-bonus-note></span></summary>
+      <summary><span>共通秘伝・加算値（任意）</span><span class="bonus-note" data-bonus-note></span></summary>
       <div data-bonus-ui></div>
     </details>
     <div id="tyrant-results" class="results"></div>
@@ -99,64 +109,72 @@
   <!-- 汎用検索 -->
   <section id="panel-general" class="panel">
     <div id="general-main">
-      <div class="section-title"><span>子血統を選ぶ</span><span class="summary-note" id="general-child-count"></span></div>
+      <div class="segmented seg-gold" id="general-ver" role="group" aria-label="枠数">
+        <button type="button" data-ver="single">片親3枠</button>
+        <button type="button" data-ver="both">両親6枠</button>
+      </div>
+      <p class="hint">気に入っている子血統を複数選ぶと、手持ちから全部に広く相性が取れる組み合わせを探します。</p>
       <div id="general-child-picker"></div>
-      <div class="row wrap gap">
-        <div class="segmented seg-gold small-seg" id="general-ver" role="group" aria-label="枠数">
-          <button type="button" data-ver="single">片親3枠</button>
-          <button type="button" data-ver="both">両親6枠</button>
+      <details class="fold">
+        <summary><span>枠ごとの絞り込み（任意）</span><span class="summary-note" id="general-slots-note"></span></summary>
+        <div class="row wrap gap fold-clear-row">
+          <button type="button" class="btn small" id="general-clear-fixed">枠の条件を解除</button>
         </div>
-        <div class="segmented seg-ring small-seg" id="general-judge" role="group" aria-label="判定">
-          <button type="button" data-judge="min">最低値優先</button>
-          <button type="button" data-judge="avg">平均優先</button>
-        </div>
+        <p class="hint">枠ごとに種別・オーラ色で絞り込んだり、種族で固定したりできます。</p>
+        <div id="general-bulk"></div>
+        <div id="general-slots"></div>
+      </details>
+      <div class="field-label">組み合わせの判定</div>
+      <div class="segmented seg-ring" id="general-judge" role="group" aria-label="判定">
+        <button type="button" data-judge="min">最低値優先</button>
+        <button type="button" data-judge="avg">平均優先</button>
       </div>
       <details class="fold" id="general-zan-fold">
         <summary class="zan-summary"><span>ザン（推定）の扱い：</span><span class="zan-note" data-zan-note></span></summary>
         <div data-zan-ui></div>
       </details>
       <details class="fold">
-        <summary><span>枠条件・種族固定</span><span class="summary-note" id="general-slots-note"></span></summary>
-        <div id="general-bulk"></div>
-        <div id="general-slots"></div>
-        <button type="button" class="btn small" id="general-clear-fixed">固定を全枠解除</button>
-      </details>
-      <details class="fold">
-        <summary><span>ボーナス</span><span class="bonus-note" data-bonus-note></span></summary>
+        <summary><span>共通秘伝・加算値（任意）</span><span class="bonus-note" data-bonus-note></span></summary>
         <div data-bonus-ui></div>
       </details>
+      <div class="section-title"><span>組み合わせランキング</span></div>
       <div id="general-results" class="results"></div>
     </div>
     <div id="lord-main" hidden>
-      <button type="button" class="btn small" id="lord-back">← 汎用検索に戻る</button>
+      <button type="button" class="btn small" id="lord-back">← 組み合わせランキングに戻る</button>
       <div class="section-title">ロード側で王冠を狙う</div>
-      <div id="lord-fixed" class="note-box"></div>
+      <p class="hint">選んだ組み合わせをノーブル側に固定して、ロード側で王冠660に届く組み合わせを探します。</p>
       <details class="fold" id="lord-zan-fold">
         <summary class="zan-summary"><span>ザン（推定）の扱い：</span><span class="zan-note" data-zan-note></span></summary>
         <div data-zan-ui></div>
       </details>
-      <details class="fold">
-        <summary><span>ロード側の枠条件・種族固定</span><span class="summary-note" id="lord-slots-note"></span></summary>
+      <div id="lord-fixed" class="note-box"></div>
+      <details class="fold" open>
+        <summary><span>ロード側の絞り込み</span><span class="summary-note" id="lord-slots-note"></span></summary>
+        <p class="hint">枠ごとに種別・オーラ色で絞り込んだり、種族で固定したりできます。</p>
         <div id="lord-bulk"></div>
         <div id="lord-slots"></div>
-        <button type="button" class="btn small" id="lord-clear-fixed">固定を全枠解除</button>
+        <button type="button" class="btn small" id="lord-clear-fixed">枠の条件を解除</button>
       </details>
       <details class="fold">
-        <summary><span>ロード側ボーナス</span><span class="bonus-note" id="lord-bonus-note"></span></summary>
+        <summary><span>ロード側の共通秘伝・加算値</span><span class="bonus-note" id="lord-bonus-note"></span></summary>
         <div id="lord-bonus-ui"></div>
         <p class="hint" id="lord-bonus-hint"></p>
       </details>
+      <div class="section-title"><span>ロード側の組み合わせ</span></div>
       <div id="lord-results" class="results"></div>
+      <button type="button" class="btn small" id="lord-back-bottom">← 組み合わせランキングに戻る</button>
     </div>
   </section>
 
   <!-- 手持ち登録 -->
   <section id="panel-hand" class="panel">
-    <div class="row wrap gap">
-      <div class="section-title grow"><span>手持ち</span><span class="summary-note" id="hand-count"></span></div>
+    <div class="row wrap gap hand-head">
+      <div class="section-title grow"><span>登録済み</span><span class="summary-note" id="hand-count"></span></div>
+      <button type="button" class="btn danger small" id="hand-clear">全消去</button>
     </div>
-    <p class="hint">オーラ色ごとに、持っている種族のレア／ノーブル／ロードをタップして登録します（有無だけ）。この端末のブラウザ内に保存されます。</p>
     <div id="hand-colors" class="hand-colors" role="group" aria-label="オーラ色"></div>
+    <p class="hint">オーラ色ごとに、持っている種族のレア／ノーブル／ロードをタップして登録します（有無だけ）。この端末のブラウザ内に保存されます。</p>
     <div id="hand-grid"></div>
     <div class="section-title">書き出し／読み込み</div>
     <div class="row wrap gap">
@@ -164,7 +182,6 @@
       <label class="btn file-btn">JSON読み込み
         <input type="file" id="hand-import" accept="application/json,.json" hidden>
       </label>
-      <button type="button" class="btn danger" id="hand-clear">手持ちを全削除</button>
     </div>
     <p class="hint" id="hand-io-note"></p>
   </section>

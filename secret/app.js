@@ -58,20 +58,27 @@
   }
   function defaultIndividualFilter() {
     return {
-      search: '', boss: '', nora: [], noraMode: 'AND',
+      search: '', scope: 'all', boss: '', nora: [], noraMode: 'AND',
       cats: [], ranks: [], kinds: [], colors: [], species: [], sort: 'updatedDesc'
     };
   }
+  function scopedSecrets(ind, f) {
+    if (f.scope === 'body') return ind.hiden || [];
+    if (f.scope === 'sources') {
+      return (ind.sources || []).reduce(function (a, s) { return a.concat(s.hiden || []); }, []);
+    }
+    return allSecrets(ind);
+  }
   function matchesIndividual(ind, f) {
+    var secrets = scopedSecrets(ind, f);
     if (f.search) {
       var q = f.search.toLowerCase();
       var hay = [ind.name, ind.species, ind.color, ind.kind, ind.memo]
         .concat((ind.sources || []).map(function (s) { return s.name; }))
-        .concat(allSecrets(ind).map(function (s) { return s.name; }))
+        .concat(secrets.map(function (s) { return s.name; }))
         .join(' ').toLowerCase();
       if (hay.indexOf(q) < 0) return false;
     }
-    var secrets = allSecrets(ind);
     if (f.boss && !secrets.some(function (s) { return s.category === 'ボスモン' && s.name === f.boss; })) return false;
     if (f.nora.length) {
       var noraNames = {};
@@ -679,9 +686,39 @@
   function renderIndividualFilterPanel() {
     var panel = document.getElementById('filter-panel-individuals');
     panel.innerHTML = '';
-    panel.appendChild(el('div', 'filter-title', '絞り込み'));
     var f = ui.indPending;
     function rerender() { renderIndividualFilterPanel(); refreshFilterChrome(); }
+    var head = el('div', 'filter-head');
+    head.appendChild(el('div', 'filter-title', '絞り込み'));
+    var headBtns = el('div', 'filter-head-btns');
+    var headReset = el('button', 'btn small', 'リセット');
+    headReset.type = 'button';
+    headReset.addEventListener('click', function () {
+      ui.indPending = defaultIndividualFilter();
+      ui.indApplied = defaultIndividualFilter();
+      document.getElementById('search-individuals').value = '';
+      rerender(); renderIndividuals();
+    });
+    var headSearch = el('button', 'btn small primary', '検索');
+    headSearch.type = 'button';
+    headSearch.addEventListener('click', function () {
+      document.getElementById('btn-search-individuals').click();
+    });
+    headBtns.appendChild(headReset);
+    headBtns.appendChild(headSearch);
+    head.appendChild(headBtns);
+    panel.appendChild(head);
+    panel.appendChild(el('p', 'form-note', '条件は「検索」ボタンで反映されます'));
+    var scopeGroup = el('div', 'filter-group');
+    scopeGroup.appendChild(el('h3', null, '検索・絞り込みの対象'));
+    var scopeChips = el('div', 'chips');
+    [['all', 'すべて'], ['body', '本人の秘伝'], ['sources', '伝授元の秘伝']].forEach(function (pair) {
+      scopeChips.appendChild(chip(pair[1], (f.scope || 'all') === pair[0], function () {
+        f.scope = pair[0]; rerender();
+      }));
+    });
+    scopeGroup.appendChild(scopeChips);
+    panel.appendChild(scopeGroup);
 
     var bossGroup = el('div', 'filter-group');
     bossGroup.appendChild(el('h3', null, 'ボスモン秘伝'));
@@ -747,7 +784,7 @@
       chipGroup('オーラ色', DATA.COLORS, f.colors, null, colorChipOpts);
       var spGroup = el('div', 'filter-group');
       spGroup.appendChild(el('h3', null, '種族'));
-      var chips = el('div', 'chips');
+      var chips = el('div', 'species-filter-grid');
       DATA.SPECIES_ORDER.forEach(function (sp) {
           var b = el('button', 'species-chip' + (f.species.indexOf(sp) >= 0 ? ' selected' : ''));
           b.type = 'button';
@@ -775,26 +812,41 @@
       panel.appendChild(sortGroup);
     }
 
-    var footer = el('div', 'filter-footer');
-    var reset = el('button', 'btn small', 'リセット');
-    reset.disabled = !isFilterActive(f, defaultIndividualFilter()) &&
-      !isFilterActive(ui.indApplied, defaultIndividualFilter());
-    reset.addEventListener('click', function () {
-      ui.indPending = defaultIndividualFilter();
-      ui.indApplied = defaultIndividualFilter();
-      document.getElementById('search-individuals').value = '';
-      rerender(); renderIndividuals();
+    var footer = el('div', 'filter-footer filter-footer-end');
+    var footSearch = el('button', 'btn small primary', '検索');
+    footSearch.type = 'button';
+    footSearch.addEventListener('click', function () {
+      document.getElementById('btn-search-individuals').click();
     });
-    footer.appendChild(reset);
-    footer.appendChild(el('span', 'form-note', '条件は「検索」ボタンで反映されます'));
+    footer.appendChild(footSearch);
     panel.appendChild(footer);
   }
   function renderLordFilterPanel() {
     var panel = document.getElementById('filter-panel-lords');
     panel.innerHTML = '';
-    panel.appendChild(el('div', 'filter-title', '絞り込み'));
     var f = ui.lordPending;
     function rerender() { renderLordFilterPanel(); refreshFilterChrome(); }
+    var head = el('div', 'filter-head');
+    head.appendChild(el('div', 'filter-title', '絞り込み'));
+    var headBtns = el('div', 'filter-head-btns');
+    var headReset = el('button', 'btn small', 'リセット');
+    headReset.type = 'button';
+    headReset.addEventListener('click', function () {
+      ui.lordPending = defaultLordFilter();
+      ui.lordApplied = defaultLordFilter();
+      document.getElementById('search-lords').value = '';
+      rerender(); renderLords();
+    });
+    var headSearch = el('button', 'btn small primary', '検索');
+    headSearch.type = 'button';
+    headSearch.addEventListener('click', function () {
+      document.getElementById('btn-search-lords').click();
+    });
+    headBtns.appendChild(headReset);
+    headBtns.appendChild(headSearch);
+    head.appendChild(headBtns);
+    panel.appendChild(head);
+    panel.appendChild(el('p', 'form-note', '条件は「検索」ボタンで反映されます'));
 
     var abilitySet = {};
     state.lords.forEach(function (l) { l.abilities.forEach(function (a) { abilitySet[a] = 1; }); });
@@ -830,19 +882,7 @@
       function (v) { return '★' + v; },
       function (v) { return { pink: v >= 4 }; });
 
-    var footer = el('div', 'filter-footer');
-    var reset = el('button', 'btn small', 'リセット');
-    reset.disabled = !isFilterActive(f, defaultLordFilter()) &&
-      !isFilterActive(ui.lordApplied, defaultLordFilter());
-    reset.addEventListener('click', function () {
-      ui.lordPending = defaultLordFilter();
-      ui.lordApplied = defaultLordFilter();
-      document.getElementById('search-lords').value = '';
-      rerender(); renderLords();
-    });
-    footer.appendChild(reset);
-    footer.appendChild(el('span', 'form-note', '条件は「検索」ボタンで反映されます'));
-    panel.appendChild(footer);
+    // ロード側は最下部の検索ボタンなし（Muse版と同じ）
   }
 
   // ---------- モーダル ----------
@@ -1184,29 +1224,23 @@
       var nameInput = textInput(initial.name, '個体の名前');
       if (isOcr && ocrInitial.nameWarn) nameInput.classList.add('field-warn');
       sheet.appendChild(formRow('名前', nameInput));
-      var speciesSel = speciesPicker(initial.species);
-      sheet.appendChild(formRow(
-        isOcr && ocrInitial.speciesHint ? '種族（モン類: ' + ocrInitial.speciesHint + '）' : '種族',
-        speciesSel.element));
-      var cols = el('div', 'form-cols');
       var powerInput = el('input');
       powerInput.type = 'number';
       powerInput.inputMode = 'numeric';
       powerInput.placeholder = '例: 45243';
       powerInput.value = initial.totalPower || '';
       if (isOcr && ocrInitial.powerWarn) powerInput.classList.add('field-warn');
-      cols.appendChild(formRow('総合力', powerInput));
-      sheet.appendChild(cols);
-      var colorRadio = colorPicker(initial.color);
-      sheet.appendChild(formRow('オーラ色', colorRadio.element));
-      var kindRadio = kindPicker(initial.kind || 'レア');
-      sheet.appendChild(formRow('種別（副血統）', kindRadio.element));
+      sheet.appendChild(formRow('総合力（任意）', powerInput));
       var photoEd = photoEditor(initial.photo, initial.species);
       sheet.appendChild(formRow('個体写真（任意）', photoEd.element));
-      var memoInput = el('textarea');
-      memoInput.rows = 2;
-      memoInput.value = initial.memo || '';
-      sheet.appendChild(formRow('メモ', memoInput));
+      var speciesSel = speciesPicker(initial.species);
+      sheet.appendChild(formRow(
+        isOcr && ocrInitial.speciesHint ? '種族（モン類: ' + ocrInitial.speciesHint + '）' : '種族',
+        speciesSel.element));
+      var kindRadio = kindPicker(initial.kind || 'レア');
+      sheet.appendChild(formRow('種別（副血統）', kindRadio.element));
+      var colorRadio = colorPicker(initial.color);
+      sheet.appendChild(formRow('オーラ色', colorRadio.element));
 
       var editor = secretEditor([
         { title: '本人の秘伝', secrets: initial.hiden },
@@ -1214,6 +1248,10 @@
         { title: '伝授元2体目', nameEditable: true, name: initial.sources[1].name, species: initial.sources[1].species, secrets: initial.sources[1].hiden }
       ], { allowMove: isOcr });
       sheet.appendChild(editor.element);
+      var memoInput = el('textarea');
+      memoInput.rows = 2;
+      memoInput.value = initial.memo || '';
+      sheet.appendChild(formRow('メモ（任意）', memoInput));
 
       var error = el('p', 'form-error');
       sheet.appendChild(error);
@@ -1273,16 +1311,16 @@
       sheet.appendChild(el('h2', null, existing ? 'ロード記録を編集' : 'ロード記録を追加'));
       var nameInput = textInput(initial.name, '個体の名前');
       sheet.appendChild(formRow('名前', nameInput));
-      var speciesSel = speciesPicker(initial.species);
-      sheet.appendChild(formRow('種族', speciesSel.element));
-      var cols = el('div', 'form-cols');
       var powerInput = el('input');
       powerInput.type = 'number';
       powerInput.inputMode = 'numeric';
       powerInput.placeholder = '例: 45243';
       powerInput.value = initial.totalPower || '';
-      cols.appendChild(formRow('総合力', powerInput));
-      sheet.appendChild(cols);
+      sheet.appendChild(formRow('総合力（任意）', powerInput));
+      var photoEd = photoEditor(initial.photo, initial.species);
+      sheet.appendChild(formRow('個体写真（任意）', photoEd.element));
+      var speciesSel = speciesPicker(initial.species);
+      sheet.appendChild(formRow('種族', speciesSel.element));
       var colorRadio = colorPicker(initial.color);
       sheet.appendChild(formRow('オーラ色', colorRadio.element));
       var cols2 = el('div', 'form-cols');
@@ -1302,8 +1340,6 @@
       abilitiesInput.placeholder = '保持能力を1行に1つずつ入力';
       abilitiesInput.value = (initial.abilities || []).join('\n');
       sheet.appendChild(formRow('保持能力一覧', abilitiesInput));
-      var photoEd = photoEditor(initial.photo, initial.species);
-      sheet.appendChild(formRow('個体写真（任意）', photoEd.element));
       var memoInput = el('textarea');
       memoInput.rows = 2;
       memoInput.value = initial.memo || '';
