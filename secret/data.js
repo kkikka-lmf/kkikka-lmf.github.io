@@ -9,6 +9,8 @@
     { group: '怪物', species: ['アローヘッド', 'ジョーカー', 'ワーム', 'カワズモー', 'キジン', 'ゴースト'] },
     { group: '無機', species: ['ヘンガー', 'ゴーレム', 'ニャー', 'モノリス', 'イルミネ'] }
   ];
+  // 種族の表示順はMuse版（ゲーム内主血統一覧）と同じ順
+  var SPECIES_ORDER = ['ピクシー', 'ドラゴン', 'ケンタウロス', 'ヘンガー', 'ゴーレム', 'ディノ', 'アローヘッド', 'ライガー', 'ハム', 'ガリ', 'グジラ', 'ニャー', 'ヒノトリ', 'スエゾー', 'モッチー', 'ジョーカー', 'ネンドロ', 'ゲル', 'ウンディーネ', 'プラント', 'モノリス', 'ワーム', 'ナーガ', 'カワズモー', 'キュービ', 'シンリュウ', 'デュラハン', 'ユグドラシル', 'キジン', 'メタルナー', 'ゴースト', 'イルミネ', 'アーク', 'ザン'];
   var COLORS = ['赤', '青', '黄', '緑', '白', '黒'];
   var KINDS = ['レア', 'ノーブル', 'ロード'];
   var CATEGORIES = ['ステータス', '適性', '技', '大会', 'ノラモン', 'ボスモン', 'モン類', 'EXトレ', 'ノーブル', 'ロード', '称号', 'ソロモン'];
@@ -362,7 +364,8 @@
 ];
   global.SecretData = {
     SPECIES_GROUPS: SPECIES_GROUPS,
-    SPECIES: SPECIES_GROUPS.reduce(function (a, g) { return a.concat(g.species); }, []),
+    SPECIES_ORDER: SPECIES_ORDER,
+    SPECIES: SPECIES_ORDER.slice(),
     COLORS: COLORS, KINDS: KINDS, CATEGORIES: CATEGORIES,
     BOSSMON_KNOWN: BOSSMON_KNOWN, DICTIONARY: DICTIONARY
   };

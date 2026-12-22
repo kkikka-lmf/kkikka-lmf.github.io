@@ -226,6 +226,10 @@ const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
 const COLOR_HEX = ['#e5484d', '#3e8ef7', '#f5c518', '#30a46c', '#f4f4f5', '#26262b'];
 const ICON_FILE = { 'ガリ':'gali','ヒノトリ':'hinotori','メタルナー':'metalner','ユグドラシル':'yggdrasil','ザン':'zan','モッチー':'mocchi','ゲル':'gel','ウンディーネ':'undine','プラント':'plant','シンリュウ':'shinryu','アーク':'arc','ピクシー':'pixie','ドラゴン':'dragon','デュラハン':'dullahan','スエゾー':'suezo','ネンドロ':'nendoro','ナーガ':'naga','ケンタウロス':'centaur','ディノ':'dino','ライガー':'liger','ハム':'hamu','グジラ':'gujira','キュービ':'kyubi','アローヘッド':'arrowhead','ジョーカー':'joker','ワーム':'worm','カワズモー':'kawazumo','キジン':'kijin','ゴースト':'ghost','ヘンガー':'henger','ゴーレム':'golem','ニャー':'nyaa','モノリス':'monolith','イルミネ':'illumine' };
+// 種族の表示順はMuse版（ゲーム内主血統一覧）と同じ順。データindexとは別に表示だけこの順にする。
+const DISPLAY_ORDER = ['ピクシー','ドラゴン','ケンタウロス','ヘンガー','ゴーレム','ディノ','アローヘッド','ライガー','ハム','ガリ','グジラ','ニャー','ヒノトリ','スエゾー','モッチー','ジョーカー','ネンドロ','ゲル','ウンディーネ','プラント','モノリス','ワーム','ナーガ','カワズモー','キュービ','シンリュウ','デュラハン','ユグドラシル','キジン','メタルナー','ゴースト','イルミネ','アーク','ザン'].map(s => SP_IDX[s]);
+const ORDER_POS = Object.fromEntries(DISPLAY_ORDER.map((sp, i) => [sp, i]));
+const byDisplayOrder = (a, b) => ORDER_POS[a] - ORDER_POS[b];
 const IMPL_ENTRIES = D.implemented.map(([sp, color, type]) => ({ sp, color, type }));
 const LS_HAND = 'lmfCompat.hand.v1';
 const LS_SETTINGS = 'lmfCompat.settings.v1';
@@ -339,12 +343,7 @@ function slotHTML(scope, slot, label, showFilters) {
   if (slot.fixed >= 0) html += `<span class="slot-fixed-name">${spName(slot.fixed)}</span>`;
   if (slot.fixed >= 0) html += `<button type="button" class="chip chip-clear" data-action="clear-fixed" data-scope="${scope}">× 解除</button>`;
   html += '</div>';
-  html += `<label class="slot-select-label"><span>種族固定</span><select data-fixed-scope="${scope}" aria-label="${label}の種族固定">`;
-  html += `<option value="-1"${slot.fixed < 0 ? ' selected' : ''}>指定なし</option>`;
-  for (const i of ALL_SPECIES) {
-    html += `<option value="${i}"${slot.fixed === i ? ' selected' : ''}>${esc(spOption(i))}</option>`;
-  }
-  html += '</select></label></div></div>';
+  html += `<button type="button" class="species-pick-btn" data-action="pick-fixed" data-scope="${scope}" aria-label="${label}の種族固定をアイコンで選ぶ"><span class="pick-label">種族固定</span><span class="pick-value">${slot.fixed >= 0 ? esc(SP[slot.fixed]) : '指定なし'}</span><span class="pick-arrow">▾</span></button></div></div>`;
   if (showFilters) {
     html += filterRowHTML(scope, 'type', slot.types);
     html += filterRowHTML(scope, 'color', slot.colors);
@@ -454,7 +453,7 @@ function entriesForMode(mode) {
 }
 function renderSearch() {
   const s = state.search;
-  $('#search-child').value = String(s.child);
+  $('#search-child-name').innerHTML = spName(s.child);
   const childIcon = $('#search-child-icon');
   childIcon.src = `icons/${ICON_FILE[SP[s.child]]}.jpg`;
   childIcon.alt = SP[s.child];
@@ -518,11 +517,11 @@ function rankingPool() {
 }
 function sortRows(rows) {
   const dir = state.ranking.order === 'desc' ? -1 : 1;
-  return rows.sort((a, b) => dir * (a.value - b.value) || a.sp - b.sp);
+  return rows.sort((a, b) => dir * (a.value - b.value) || byDisplayOrder(a.sp, b.sp));
 }
 function renderRanking() {
   const r = state.ranking;
-  $('#ranking-base').value = String(r.base);
+  $('#ranking-base-name').innerHTML = spName(r.base);
   const baseIcon = $('#ranking-base-icon');
   baseIcon.src = `icons/${ICON_FILE[SP[r.base]]}.jpg`;
   baseIcon.alt = SP[r.base];
@@ -608,9 +607,8 @@ function tyrantSelectHTML(idx, label) {
   const val = state.tyrant.species[idx];
   let html = `<div class="slot-card has-condition is-fixed"><div class="slot-head"><div class="slot-visual">${iconHTML(val, 36)}</div>`;
   html += `<div class="slot-main"><div class="slot-title-row"><span class="slot-name">${label}</span><span class="slot-fixed-name">${spName(val)}</span></div>`;
-  html += `<label class="slot-select-label"><span>種族</span><select data-tyrant-slot="${idx}" aria-label="${label}の種族">`;
-  for (const i of ALL_SPECIES) html += `<option value="${i}"${i === val ? ' selected' : ''}>${esc(spOption(i))}</option>`;
-  return html + '</select></label></div></div></div>';
+  html += `<button type="button" class="species-pick-btn" data-action="pick-tyrant" data-idx="${idx}" aria-label="${label}の種族をアイコンで選ぶ"><span class="pick-label">種族</span><span class="pick-value">${esc(SP[val])}</span><span class="pick-arrow">▾</span></button>`;
+  return html + '</div></div></div>';
 }
 function renderTyrant() {
   const t = state.tyrant;
@@ -642,7 +640,7 @@ function renderTyrant() {
     const value = 112 + sideScore(child, p, g1, g2) + bonus;
     return { sp: child, value,
              detail: `親と${fmt(compat(child, p))}・祖父母+${fmt(gpContribution(child, p, g1) + gpContribution(child, p, g2))}` };
-  }).sort((a, b) => b.value - a.value || a.sp - b.sp);
+  }).sort((a, b) => b.value - a.value || byDisplayOrder(a.sp, b.sp));
   $('#tyrant-results').innerHTML =
     `<p class="hint">${t.ver === 'both' ? '子血統ランキング（全体値）' : '子血統ランキング（片親表示：112＋片側＋ボーナス）'}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</p>` +
     '<div class="rank-list">' + rows.map((row, i) => `
@@ -663,15 +661,11 @@ function renderGeneralPicker() {
     const count = idxs.filter(i => g.children.has(i)).length;
     html += `<button type="button" class="class-btn${count === idxs.length ? ' is-on' : count ? ' is-partial' : ''}" data-action="child-class" data-class="${esc(cls.name)}"><span class="class-name">${esc(cls.name)}</span><span class="class-count">${count}/${idxs.length}種</span></button>`;
   }
-  html += '</div>';
-  for (const cls of D.classes) {
-    html += `<div class="class-label">${esc(cls.name)}</div><div class="child-grid">`;
-    for (const s of cls.species) {
-      const i = SP_IDX[s];
-      html += `<button type="button" class="species-cell${g.children.has(i) ? ' is-on' : ''}" data-action="child-toggle" data-sp="${i}">${iconHTML(i, 32)}<span class="cell-name">${spName(i)}</span></button>`;
-    }
-    html += '</div>';
+  html += '</div><div class="child-grid">';
+  for (const i of DISPLAY_ORDER) {
+    html += `<button type="button" class="species-cell${g.children.has(i) ? ' is-on' : ''}" data-action="child-toggle" data-sp="${i}">${iconHTML(i, 32)}<span class="cell-name">${spName(i)}</span></button>`;
   }
+  html += '</div>';
   $('#general-child-picker').innerHTML = html;
 }
 function valueChipsHTML(children, valueOf, reachAt, half, judged) {
@@ -703,7 +697,7 @@ function renderGeneral() {
   $('#general-slots').innerHTML = slotsHtml;
   $('#general-slots-note').textContent = slotsNote(activeSlots, true);
 
-  const selected = [...g.children].sort((a, b) => a - b);
+  const selected = [...g.children].sort(byDisplayOrder);
   if (!selected.length) {
     $('#general-results').innerHTML = emptyHTML('子血統を選んでください。選んだ全部に広く相性が取れる手持ちの組み合わせを探します。');
     g.lastResults = [];
@@ -831,20 +825,16 @@ function renderHand() {
     const count = state.hand.filter(e => e.color === c).length;
     return `<button type="button" class="hand-color${state.handColor === c ? ' is-on' : ''}" data-action="hand-color" data-color="${c}"><span class="hand-color-top">${dot(c)}${name}</span><span class="hand-color-count">${count}件</span></button>`;
   }).join('');
-  let html = '';
-  for (const cls of D.classes) {
-    html += `<div class="class-label">${esc(cls.name)}</div><div class="hand-list">`;
-    for (const s of cls.species) {
-      const sp = SP_IDX[s];
-      html += `<div class="hand-species">${iconHTML(sp, 36)}<span class="sp">${spName(sp)}</span><span class="hand-types">`;
-      for (const t of ALL_TYPES) {
-        const on = handHas(sp, state.handColor, t);
-        html += `<button type="button" class="hand-type${on ? ' is-on' : ''}" data-action="hand-toggle" data-sp="${sp}" data-type="${t}">${on ? '✓ ' : ''}${D.types[t]}</button>`;
-      }
-      html += '</span></div>';
+  let html = '<div class="hand-list">';
+  for (const sp of DISPLAY_ORDER) {
+    html += `<div class="hand-species">${iconHTML(sp, 36)}<span class="sp">${spName(sp)}</span><span class="hand-types">`;
+    for (const t of ALL_TYPES) {
+      const on = handHas(sp, state.handColor, t);
+      html += `<button type="button" class="hand-type${on ? ' is-on' : ''}" data-action="hand-toggle" data-sp="${sp}" data-type="${t}">${on ? '✓ ' : ''}${D.types[t]}</button>`;
     }
-    html += '</div>';
+    html += '</span></div>';
   }
+  html += '</div>';
   $('#hand-grid').innerHTML = html;
 }
 function handExportData() {
@@ -854,7 +844,7 @@ function handExportData() {
     exportedAt: new Date().toISOString(),
     hand: state.hand
       .slice()
-      .sort((a, b) => a.color - b.color || a.sp - b.sp || a.type - b.type)
+      .sort((a, b) => a.color - b.color || byDisplayOrder(a.sp, b.sp) || a.type - b.type)
       .map(e => ({ species: SP[e.sp], color: D.colors[e.color], type: D.types[e.type] })),
   };
 }
@@ -889,6 +879,24 @@ function slotsForScope(scope) {
   if (scope === 'lord-bulk') return state.lordSlots;
   if (scope.startsWith('lord-slot-')) return [state.lordSlots[+scope.slice(10)]];
   return [];
+}
+/* ---- 種族アイコンピッカー ---- */
+let pickerCallback = null;
+function openSpeciesPicker(title, current, allowNone, callback) {
+  pickerCallback = callback;
+  $('#picker-title').textContent = title;
+  $('#picker-none').hidden = !allowNone;
+  $('#picker-none').classList.toggle('is-on', current < 0);
+  $('#picker-grid').innerHTML = DISPLAY_ORDER.map(i =>
+    `<button type="button" class="species-cell${i === current ? ' is-on' : ''}" data-action="pick-species" data-sp="${i}" aria-label="${esc(SP[i])}">${iconHTML(i, 40)}<span class="cell-name">${spName(i)}</span></button>`
+  ).join('');
+  $('#species-picker').hidden = false;
+  document.body.classList.add('picker-open');
+}
+function closeSpeciesPicker() {
+  $('#species-picker').hidden = true;
+  document.body.classList.remove('picker-open');
+  pickerCallback = null;
 }
 function renderActive() {
   renderBonus();
@@ -931,7 +939,35 @@ document.addEventListener('click', ev => {
   if (!el) return;
   const action = el.dataset.action;
 
-  if (action === 'filter') {
+  if (action === 'pick-search-child') {
+    openSpeciesPicker('育てたい種族を選ぶ', state.search.child, false, sp => {
+      state.search.child = sp; renderSearch();
+    });
+  } else if (action === 'pick-ranking-base') {
+    openSpeciesPicker('基準種族を選ぶ', state.ranking.base, false, sp => {
+      state.ranking.base = sp; state.ranking.selected = -1; renderRanking();
+    });
+  } else if (action === 'pick-fixed') {
+    const slot = slotsForScope(el.dataset.scope)[0];
+    openSpeciesPicker('種族固定を選ぶ', slot.fixed, true, sp => {
+      slot.fixed = sp; renderActive();
+    });
+  } else if (action === 'pick-tyrant') {
+    const idx = +el.dataset.idx;
+    openSpeciesPicker('種族を選ぶ', state.tyrant.species[idx], false, sp => {
+      state.tyrant.species[idx] = sp; renderTyrant();
+    });
+  } else if (action === 'pick-species') {
+    const cb = pickerCallback;
+    closeSpeciesPicker();
+    if (cb) cb(+el.dataset.sp);
+  } else if (action === 'pick-none') {
+    const cb = pickerCallback;
+    closeSpeciesPicker();
+    if (cb) cb(-1);
+  } else if (action === 'pick-close') {
+    closeSpeciesPicker();
+  } else if (action === 'filter') {
     const scope = el.dataset.scope, kind = el.dataset.kind, value = +el.dataset.value;
     const allValues = kind === 'color' ? ALL_COLORS : ALL_TYPES;
     const key = kind === 'color' ? 'colors' : 'types';
@@ -998,7 +1034,7 @@ document.addEventListener('click', ev => {
     if (!r) return;
     state.general.lordFixed = {
       p: r.p, g1: r.g1, g2: r.g2,
-      children: [...state.general.children].sort((a, b) => a - b),
+      children: [...state.general.children].sort(byDisplayOrder),
     };
     state.general.scrollBeforeLord = window.scrollY;
     $('#general-main').hidden = true;
@@ -1020,7 +1056,11 @@ document.addEventListener('click', ev => {
   }
 });
 
+$('#species-picker').addEventListener('click', ev => {
+  if (ev.target.id === 'species-picker') closeSpeciesPicker();
+});
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape' && !$('#species-picker').hidden) closeSpeciesPicker();
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.action === 'general-card') {
     ev.preventDefault();
     ev.target.click();
@@ -1029,15 +1069,7 @@ document.addEventListener('keydown', ev => {
 
 document.addEventListener('change', ev => {
   const el = ev.target;
-  if (el.id === 'search-child') { state.search.child = +el.value; renderSearch(); }
-  else if (el.id === 'ranking-base') { state.ranking.base = +el.value; renderRanking(); }
-  else if (el.dataset && el.dataset.fixedScope) {
-    slotsForScope(el.dataset.fixedScope)[0].fixed = +el.value;
-    renderActive();
-  } else if (el.dataset && el.dataset.tyrantSlot !== undefined) {
-    state.tyrant.species[+el.dataset.tyrantSlot] = +el.value;
-    renderTyrant();
-  } else if (el.id === 'hand-import') {
+  if (el.id === 'hand-import') {
     const file = el.files && el.files[0];
     if (!file) return;
     file.text().then(text => {
@@ -1090,16 +1122,9 @@ $('#hand-clear').addEventListener('click', () => {
 });
 
 /* ---- 初期化 ---- */
-function populateSpeciesSelect(id, value) {
-  const el = $(id);
-  el.innerHTML = ALL_SPECIES.map(i => `<option value="${i}">${esc(spOption(i))}</option>`).join('');
-  el.value = String(value);
-}
 loadHand();
 loadSettings();
 updateHandTabCount();
-populateSpeciesSelect('#search-child', state.search.child);
-populateSpeciesSelect('#ranking-base', state.ranking.base);
 renderBonus();
 renderZan();
 renderSearch();

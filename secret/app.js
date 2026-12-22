@@ -747,20 +747,17 @@
       chipGroup('オーラ色', DATA.COLORS, f.colors, null, colorChipOpts);
       var spGroup = el('div', 'filter-group');
       spGroup.appendChild(el('h3', null, '種族'));
-      DATA.SPECIES_GROUPS.forEach(function (g) {
-        spGroup.appendChild(el('div', 'species-group-label', g.group));
-        var chips = el('div', 'chips');
-        g.species.forEach(function (sp) {
+      var chips = el('div', 'chips');
+      DATA.SPECIES_ORDER.forEach(function (sp) {
           var b = el('button', 'species-chip' + (f.species.indexOf(sp) >= 0 ? ' selected' : ''));
           b.type = 'button';
           var icon = speciesIcon(sp);
           if (icon) b.appendChild(icon);
           b.appendChild(el('span', null, sp));
           b.addEventListener('click', function () { toggleInArray(f.species, sp); rerender(); });
-          chips.appendChild(b);
-        });
-        spGroup.appendChild(chips);
+        chips.appendChild(b);
       });
+      spGroup.appendChild(chips);
       panel.appendChild(spGroup);
       var sortGroup = el('div', 'filter-group');
       sortGroup.appendChild(el('h3', null, '並び順'));
@@ -885,10 +882,8 @@
     var wrap = el('div', 'species-picker');
     var current = value || '';
     var buttons = {};
-    DATA.SPECIES_GROUPS.forEach(function (g) {
-      wrap.appendChild(el('div', 'species-group-label', g.group));
-      var grid = el('div', 'species-grid');
-      g.species.forEach(function (sp) {
+    var grid = el('div', 'species-grid');
+    DATA.SPECIES_ORDER.forEach(function (sp) {
         var b = el('button', 'species-option' + (sp === current ? ' selected' : ''));
         b.type = 'button';
         var icon = speciesIcon(sp);
@@ -899,11 +894,10 @@
           draw();
           if (onChange) onChange(current);
         });
-        buttons[sp] = b;
-        grid.appendChild(b);
-      });
-      wrap.appendChild(grid);
+      buttons[sp] = b;
+      grid.appendChild(b);
     });
+    wrap.appendChild(grid);
     function draw() {
       Object.keys(buttons).forEach(function (sp) {
         buttons[sp].classList.toggle('selected', sp === current);

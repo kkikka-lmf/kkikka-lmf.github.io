@@ -26,9 +26,10 @@
   <section id="panel-search" class="panel is-active">
     <div class="species-select-card">
       <img id="search-child-icon" class="sp-icon icon-48" src="icons/pixie.jpg" alt="ピクシー">
-      <label class="field grow"><span class="field-label">育てたい種族</span>
-        <select id="search-child"></select>
-      </label>
+      <button type="button" class="species-head-btn grow" data-action="pick-search-child" aria-label="育てたい種族をアイコンで選ぶ">
+        <span class="field-label">育てたい種族</span>
+        <span class="species-head-name"><span id="search-child-name">ピクシー</span><span class="pick-arrow">▾</span></span>
+      </button>
     </div>
     <div class="segmented seg-ring" id="search-mode" role="group" aria-label="候補範囲">
       <button type="button" data-mode="all">全血統</button>
@@ -53,9 +54,10 @@
   <section id="panel-ranking" class="panel">
     <div class="species-select-card">
       <img id="ranking-base-icon" class="sp-icon icon-48" src="icons/pixie.jpg" alt="ピクシー">
-      <label class="field grow"><span class="field-label">基準種族</span>
-        <select id="ranking-base"></select>
-      </label>
+      <button type="button" class="species-head-btn grow" data-action="pick-ranking-base" aria-label="基準種族をアイコンで選ぶ">
+        <span class="field-label">基準種族</span>
+        <span class="species-head-name"><span id="ranking-base-name">ピクシー</span><span class="pick-arrow">▾</span></span>
+      </button>
     </div>
     <div class="segmented seg-ring" id="ranking-direction" role="group" aria-label="見る方向">
       <button type="button" data-dir="child">育てる種族から見る</button>
@@ -181,6 +183,17 @@
     </div>
   </details>
 </footer>
+
+<div id="species-picker" class="picker-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="picker-title">
+  <div class="picker-sheet">
+    <div class="picker-head">
+      <span id="picker-title">種族を選ぶ</span>
+      <button type="button" class="picker-close" data-action="pick-close" aria-label="閉じる">×</button>
+    </div>
+    <button type="button" id="picker-none" class="picker-none" data-action="pick-none">指定なし</button>
+    <div id="picker-grid" class="picker-grid"></div>
+  </div>
+</div>
 
 <script src="data.js"></script>
 <script src="app.js"></script>
