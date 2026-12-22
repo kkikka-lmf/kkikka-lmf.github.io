@@ -384,15 +384,41 @@ function commonSelection(slots, kind) {
   const first = slots[0][key].join(',');
   return slots.every(s => s[key].join(',') === first) ? slots[0][key] : null;
 }
+function conditionSummary(types, colors) {
+  const bits = [];
+  if (types && types.length < ALL_TYPES.length) {
+    bits.push(types.length ? types.map(t => D.types[t]).join('・') : '種別なし');
+  }
+  if (colors && colors.length < ALL_COLORS.length) {
+    bits.push(colors.length ? colors.map(c => D.colors[c]).join('・') : '色なし');
+  }
+  return bits.join('／');
+}
+/* 一括絞り込みも常時展開せず、タップで下シートから選ぶ（枠カードと同じ）。
+   シートで選んだ時点で全枠へ即適用し、そのあと枠ごとに個別変更できる。
+   もう一度一括を変えると、その種別／色は全枠上書きされる（種族固定は残る）。 */
 function bulkHTML(scope, slots) {
   const types = commonSelection(slots, 'type');
   const colors = commonSelection(slots, 'color');
-  let html = '<div class="bulk-box"><div class="bulk-title">一括絞り込み（選んだ時点で全枠に適用）';
-  if (!types || !colors) html += ' <span class="summary-note">枠ごとに異なります</span>';
-  html += '</div>';
-  html += filterRowHTML(scope, 'type', types || []);
-  html += filterRowHTML(scope, 'color', colors || []);
-  return html + '</div>';
+  const differs = !types || !colors;
+  const summary = differs ? '枠ごとに異なります' : (conditionSummary(types, colors) || '全色・全種別');
+  return `<button type="button" class="bulk-card${differs || summary !== '全色・全種別' ? ' has-condition' : ''}"
+    data-action="open-bulk" data-scope="${scope}"
+    aria-label="一括絞り込みをタップして全枠まとめて設定">
+    <span class="bulk-main"><span class="bulk-title">一括絞り込み</span>
+    <span class="bulk-summary">${esc(summary)}</span></span>
+    <span class="slot-hint">タップして全枠にまとめて設定 ▾</span>
+  </button>`;
+}
+function rankingFilterHTML(r) {
+  const summary = conditionSummary(r.types, r.colors) || '全色・全種別';
+  return `<button type="button" class="bulk-card${summary !== '全色・全種別' ? ' has-condition' : ''}"
+    data-action="open-ranking-filter"
+    aria-label="手持ちの絞り込みをタップして設定">
+    <span class="bulk-main"><span class="bulk-title">手持ちの絞り込み</span>
+    <span class="bulk-summary">${esc(summary)}</span></span>
+    <span class="slot-hint">タップして選ぶ ▾</span>
+  </button>`;
 }
 function slotsNote(slots, showFilters) {
   const fixed = slots.filter(s => s.fixed >= 0).length;
@@ -551,9 +577,7 @@ function renderRanking() {
   setSegmented('ranking-direction', 'dir', r.dir);
   setSegmented('ranking-target', 'target', r.target);
   setSegmented('ranking-order', 'order', r.order);
-  $('#ranking-filter').innerHTML = r.target === 'hand'
-    ? filterRowHTML('ranking', 'type', r.types) + filterRowHTML('ranking', 'color', r.colors)
-    : '';
+  $('#ranking-filter').innerHTML = r.target === 'hand' ? rankingFilterHTML(r) : '';
   const pool = rankingPool();
   $('#ranking-count').textContent = `対象 ${pool.length}種族`;
   if (!pool.length) {
@@ -916,6 +940,7 @@ function slotsForScope(scope) {
 let pickerCallback = null;
 let slotSheet = null; // {scope, label} 枠シート表示中のみ
 let tyrantSheet = null; // {idx, label}
+let filterSheet = null; // {scope} 一括絞り込み／相性順位の絞り込みシート表示中のみ（scope='ranking'は順位用）
 function speciesGridHTML(current, enabledSet, disabledNote) {
   return DISPLAY_ORDER.map(i => {
     const disabled = enabledSet && !enabledSet.has(i);
@@ -925,6 +950,7 @@ function speciesGridHTML(current, enabledSet, disabledNote) {
   }).join('');
 }
 function showPicker() {
+  $('#picker-grid').hidden = false;
   $('#species-picker').hidden = false;
   document.body.classList.add('picker-open');
 }
@@ -932,6 +958,7 @@ function openSpeciesPicker(title, current, allowNone, callback) {
   pickerCallback = callback;
   slotSheet = null;
   tyrantSheet = null;
+  filterSheet = null;
   $('#picker-title').textContent = title;
   $('#picker-filters').innerHTML = '';
   $('#picker-reset').hidden = true;
@@ -978,6 +1005,7 @@ function renderSlotSheet() {
 function openSlotSheet(scope, label) {
   pickerCallback = null;
   tyrantSheet = null;
+  filterSheet = null;
   slotSheet = { scope, label };
   renderSlotSheet();
   showPicker();
@@ -986,6 +1014,7 @@ function openSlotSheet(scope, label) {
 function openTyrantSheet(idx, label) {
   pickerCallback = null;
   slotSheet = null;
+  filterSheet = null;
   tyrantSheet = { idx, label };
   $('#picker-title').textContent = `${label}の種族を選ぶ`;
   $('#picker-filters').innerHTML = '<div class="chip-label">種族を選ぶ</div>';
@@ -995,12 +1024,56 @@ function openTyrantSheet(idx, label) {
   showPicker();
   $('.picker-sheet').scrollTop = 0;
 }
+/* 一括絞り込み／相性順位の絞り込みシート: 種別→オーラ色。選んだ時点で即適用し
+   シートは開いたまま。一括は全枠へ適用され、そのあと枠ごとに個別変更でき、
+   もう一度一括を変えるとその種別／色は全枠上書きされる（種族固定は残る）。 */
+function renderFilterSheet() {
+  const scope = filterSheet.scope;
+  const isRanking = scope === 'ranking';
+  let types, colors, note;
+  if (isRanking) {
+    types = state.ranking.types;
+    colors = state.ranking.colors;
+    note = '選んだ時点でランキングに反映されます';
+  } else {
+    const slots = slotsForScope(scope);
+    types = commonSelection(slots, 'type');
+    colors = commonSelection(slots, 'color');
+    note = (!types || !colors)
+      ? '枠ごとに異なります。選ぶと全枠にまとめて適用されます'
+      : '選んだ時点で全枠に適用されます。そのあと枠ごとに個別変更できます';
+  }
+  $('#picker-title').textContent = isRanking ? '手持ちの絞り込み' : '一括絞り込み（全枠まとめて）';
+  $('#picker-none').hidden = true;
+  const reset = $('#picker-reset');
+  reset.hidden = false;
+  reset.textContent = '全色／全種別に戻す';
+  $('#picker-filters').innerHTML =
+    `<p class="hint sheet-note">${note}</p>`
+    + '<div class="chip-label">種別（複数選択可）</div>'
+    + filterRowHTML(scope, 'type', types || []).replace('<div class="chip-label">種別</div>', '')
+    + '<div class="chip-label sheet-color-label">オーラ色（複数選択可）</div>'
+    + filterRowHTML(scope, 'color', colors || []).replace('<div class="chip-label">オーラ色</div>', '');
+  $('#picker-grid').innerHTML = '';
+  $('#picker-grid').hidden = true;
+}
+function openFilterSheet(scope) {
+  pickerCallback = null;
+  slotSheet = null;
+  tyrantSheet = null;
+  filterSheet = { scope };
+  renderFilterSheet();
+  showPicker();
+  $('#picker-grid').hidden = true;
+  $('.picker-sheet').scrollTop = 0;
+}
 function closeSpeciesPicker() {
   $('#species-picker').hidden = true;
   document.body.classList.remove('picker-open');
   pickerCallback = null;
   slotSheet = null;
   tyrantSheet = null;
+  filterSheet = null;
 }
 function renderActive() {
   renderBonus();
@@ -1053,6 +1126,10 @@ document.addEventListener('click', ev => {
     });
   } else if (action === 'open-slot') {
     openSlotSheet(el.dataset.scope, el.dataset.label);
+  } else if (action === 'open-bulk') {
+    openFilterSheet(el.dataset.scope);
+  } else if (action === 'open-ranking-filter') {
+    openFilterSheet('ranking');
   } else if (action === 'open-tyrant') {
     openTyrantSheet(+el.dataset.idx, el.dataset.label);
   } else if (action === 'pick-species') {
@@ -1075,7 +1152,19 @@ document.addEventListener('click', ev => {
     closeSpeciesPicker();
     if (cb) cb(-1);
   } else if (action === 'pick-reset') {
-    if (slotSheet) {
+    if (filterSheet) {
+      if (filterSheet.scope === 'ranking') {
+        state.ranking.colors = ALL_COLORS.slice();
+        state.ranking.types = ALL_TYPES.slice();
+      } else {
+        for (const slot of slotsForScope(filterSheet.scope)) {
+          slot.colors = ALL_COLORS.slice();
+          slot.types = ALL_TYPES.slice(); // 種族固定は残る
+        }
+      }
+      renderActive();
+      renderFilterSheet();
+    } else if (slotSheet) {
       const slot = slotsForScope(slotSheet.scope)[0];
       slot.fixed = -1;
       slot.colors = ALL_COLORS.slice();
@@ -1100,12 +1189,14 @@ document.addEventListener('click', ev => {
     } else if (scope === 'ranking') {
       state.ranking[key] = applyFilterTap(state.ranking[key], value, allValues);
       renderRanking();
+      if (filterSheet) renderFilterSheet();
     } else if (scope.endsWith('-bulk')) {
       const slots = slotsForScope(scope);
       const common = commonSelection(slots, kind);
       const next = applyFilterTap(common || [], value, allValues);
       for (const slot of slots) slot[key] = next.slice(); // 種族固定は残る
       renderActive();
+      if (filterSheet) renderFilterSheet();
     } else {
       const slot = slotsForScope(scope)[0];
       slot[key] = applyFilterTap(slot[key], value, allValues);
