@@ -147,12 +147,34 @@
     var stars = Math.max(1, Math.min(6, parseInt(s.stars != null ? s.stars : s.rankStars, 10) || 1));
     return { name: name, category: category, stars: stars };
   }
+  var COLOR_ENUM = { red: '赤', blue: '青', yellow: '黄', green: '緑', white: '白', black: '黒' };
+  var KIND_ENUM = { rare: 'レア', noble: 'ノーブル', lord: 'ロード' };
+  function normalizeSpeciesValue(v) {
+    if (typeof v === 'number' && DATA.SPECIES_ORDER[v]) return DATA.SPECIES_ORDER[v];
+    return DATA.SPECIES_ORDER.indexOf(v) >= 0 ? v : String(v || '');
+  }
+  // 写真は data URL のほか、Muse版形式の photoBase64 / photo:{dataBase64,mimeType} も受ける。
+  // photoKey（Muse版の参照だけ）には画像本体が無いので表示できず、null になる。
+  function normalizePhoto(x) {
+    if (!x) return null;
+    if (typeof x.photo === 'string' && x.photo.indexOf('data:image/') === 0) return x.photo;
+    var b64 = null, mime = null;
+    if (typeof x.photoBase64 === 'string' && x.photoBase64) {
+      b64 = x.photoBase64; mime = x.photoMimeType || x.photoContentType;
+    } else if (x.photo && typeof x.photo === 'object' && typeof x.photo.dataBase64 === 'string') {
+      b64 = x.photo.dataBase64; mime = x.photo.mimeType || x.photo.contentType;
+    }
+    if (!b64) return null;
+    if (b64.indexOf('data:image/') === 0) return b64;
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(mime || '')) mime = 'image/jpeg';
+    return 'data:' + mime + ';base64,' + b64.replace(/\s+/g, '');
+  }
   function normalizeSources(x) {
     var sources = ((x && x.sources) || []).slice(0, 2).map(function (s) {
       return {
         name: String((s && s.name) || ''),
-        species: s ? normalizeSpeciesValue(s.species) : '',
-        photo: s && typeof s.photo === 'string' && s.photo.indexOf('data:image/') === 0 ? s.photo : null,
+        species: s ? normalizeSpeciesValue(s.species != null ? s.species : s.speciesIndex) : '',
+        photo: normalizePhoto(s),
         hiden: ((s && s.hiden) || []).map(normalizeSecret).filter(function (s2) { return s2.name; })
       };
     });
@@ -164,23 +186,17 @@
     return {
       id: String(x.id || uid()),
       name: String(x.name || ''),
-      species: String(x.species || ''),
-      color: String(x.color || ''),
-      kind: DATA.KINDS.indexOf(x.kind) >= 0 ? x.kind : 'レア',
-      totalPower: x.totalPower == null || x.totalPower === '' ? null : Number(x.totalPower) || null,
+      species: normalizeSpeciesValue(x.species != null ? x.species : x.speciesIndex),
+      color: COLOR_ENUM[x.color] || String(x.colorLabel || x.color || ''),
+      kind: DATA.KINDS.indexOf(x.kind) >= 0 ? x.kind : (KIND_ENUM[x.kind] || x.kindLabel || 'レア'),
+      totalPower: x.totalPower == null || x.totalPower === '' ? null : Number(String(x.totalPower).replace(/,/g, '')) || null,
       memo: String(x.memo || ''),
-      photo: typeof x.photo === 'string' && x.photo.indexOf('data:image/') === 0 ? x.photo : null,
+      photo: normalizePhoto(x),
       hiden: (x.hiden || []).map(normalizeSecret).filter(function (s) { return s.name; }),
       sources: normalizeSources(x),
       createdAt: Number(x.createdAt) || Date.now(),
       updatedAt: Number(x.updatedAt) || Date.now()
     };
-  }
-  var COLOR_ENUM = { red: '赤', blue: '青', yellow: '黄', green: '緑', white: '白', black: '黒' };
-  var KIND_ENUM = { rare: 'レア', noble: 'ノーブル', lord: 'ロード' };
-  function normalizeSpeciesValue(v) {
-    if (typeof v === 'number' && DATA.SPECIES_ORDER[v]) return DATA.SPECIES_ORDER[v];
-    return DATA.SPECIES_ORDER.indexOf(v) >= 0 ? v : String(v || '');
   }
   function normalizeLord(x) {
     x = x || {};
@@ -194,8 +210,8 @@
       id: String(x.id || uid()),
       name: String(x.name || ''),
       species: normalizeSpeciesValue(x.species != null ? x.species : x.speciesIndex),
-      color: COLOR_ENUM[x.color] || String(x.color || ''),
-      kind: DATA.KINDS.indexOf(x.kind) >= 0 ? x.kind : (KIND_ENUM[x.kind] || 'ロード'),
+      color: COLOR_ENUM[x.color] || String(x.colorLabel || x.color || ''),
+      kind: DATA.KINDS.indexOf(x.kind) >= 0 ? x.kind : (KIND_ENUM[x.kind] || x.kindLabel || 'ロード'),
       lordName: lordName,
       stars: stars,
       abilities: (x.abilities || []).map(function (a) {
@@ -204,8 +220,8 @@
       hiden: hiden,
       sources: normalizeSources(x),
       memo: String(x.memo || ''),
-      photo: typeof x.photo === 'string' && x.photo.indexOf('data:image/') === 0 ? x.photo : null,
-      totalPower: x.totalPower == null || x.totalPower === '' ? null : Number(x.totalPower) || null,
+      photo: normalizePhoto(x),
+      totalPower: x.totalPower == null || x.totalPower === '' ? null : Number(String(x.totalPower).replace(/,/g, '')) || null,
       createdAt: Number(x.createdAt) || Date.now(),
       updatedAt: Number(x.updatedAt) || Date.now()
     };
@@ -228,9 +244,15 @@
     if (!Array.isArray(individuals) && !Array.isArray(lords)) {
       throw new Error('秘伝記録のJSONではないようです（individuals / lords が見つかりません）。');
     }
+    var raw = (individuals || []).concat(lords || []);
+    // Muse版書き出しは写真が photoKey 参照だけで画像本体が入っていない
+    var photoRefOnly = raw.filter(function (x) {
+      return x && x.photoKey && !normalizePhoto(x);
+    }).length;
     return {
       individuals: (individuals || []).map(normalizeIndividual),
-      lords: (lords || []).map(normalizeLord)
+      lords: (lords || []).map(normalizeLord),
+      photoRefOnly: photoRefOnly
     };
   }
   function isFilterActive(f, defaults) {
@@ -2132,6 +2154,12 @@
         sheet.appendChild(el('p', 'ocr-guide',
           '個体記録 ' + imported.individuals.length + '件 / ロード秘伝 ' + imported.lords.length +
           '件が入っています。どうしますか？'));
+        if (imported.photoRefOnly) {
+          sheet.appendChild(el('p', 'ocr-guide',
+            '※このJSONには個体写真の画像が入っていません（' + imported.photoRefOnly +
+            '件は参照だけ）。読み込むと写真の代わりに血統アイコン表示になります。' +
+            '個体写真を出すには、写真入りのJSONを読み込んでください。'));
+        }
         var actions = el('div', 'modal-actions');
         var cancel = el('button', 'btn', 'キャンセル');
         cancel.addEventListener('click', close);
