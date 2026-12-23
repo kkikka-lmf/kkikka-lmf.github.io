@@ -251,12 +251,6 @@ function rankBadgeHTML(i, withSuffix) {
   const cls = i === 0 ? ' rank-1' : i === 1 ? ' rank-2' : i === 2 ? ' rank-3' : '';
   return `<span class="rank-badge${cls}">${i + 1}${withSuffix ? '位' : ''}</span>`;
 }
-function barHTML(value, max) {
-  const color = value >= 38 ? '#e5484d' : value >= 34 ? '#f76b15' : value >= 30 ? '#e5a100'
-    : value >= 25 ? '#46a758' : '#8b8d98';
-  const width = Math.max(0, Math.min(100, value / (max || 51) * 100));
-  return `<span class="compat-bar"><span style="width:${width}%;background:${color}"></span></span>`;
-}
 function trioHTML(unit, labels) {
   const cells = [[labels[0], unit.p, true], [labels[1], unit.g1, false], [labels[2], unit.g2, false]];
   return '<div class="trio">' + cells.map(([label, sp, isParent]) =>
@@ -569,6 +563,7 @@ function sortRows(rows) {
 }
 function renderRanking() {
   const r = state.ranking;
+  if (r.subMode !== 'gp' && r.subMode !== 'parent') r.subMode = 'gp';
   $('#ranking-base-name').innerHTML = spName(r.base);
   const baseIcon = $('#ranking-base-icon');
   baseIcon.src = `icons/${ICON_FILE[SP[r.base]]}.jpg`;
@@ -579,7 +574,10 @@ function renderRanking() {
   $('#ranking-filter').innerHTML = r.target === 'hand' ? rankingFilterHTML(r) : '';
   const pool = rankingPool();
   $('#ranking-count').textContent = `対象 ${pool.length}種族`;
+  const split = r.selected >= 0 && pool.length > 0;
+  $('#ranking-columns').classList.toggle('is-split', split);
   if (!pool.length) {
+    $('#ranking-sub-head').innerHTML = '';
     $('#ranking-results').innerHTML = emptyHTML(state.hand.length
       ? '条件に合う手持ちがありません。' : '手持ちが未登録です。「手持ち登録」タブで登録してください。');
     $('#ranking-sub').innerHTML = '';
@@ -588,65 +586,82 @@ function renderRanking() {
   const rows = sortRows(pool.map(sp => ({
     sp, value: r.dir === 'child' ? compat(r.base, sp) : compat(sp, r.base),
   })));
-  $('#ranking-results').innerHTML = '<div class="rank-list">' + rows.map((row, i) => `
+  const scopeLabel = r.target === 'all' ? `全${pool.length}種族` : `手持ち${pool.length}種族`;
+  const candLabel = r.dir === 'child' ? '親・祖父母候補' : '育成候補';
+  const leftTitle = split
+    ? `<div class="rank-col-head"><div class="rank-col-title">相性順位</div>
+       <div class="rank-col-sub">「${esc(SP[r.base])}」と相性がいい順（${candLabel}）・${scopeLabel}</div></div>`
+    : '';
+  $('#ranking-results').innerHTML = leftTitle + '<div class="rank-list">' + rows.map((row, i) => {
+    const badge = row.sp === ZAN ? '推定（下限値）'
+      : split && row.sp === r.selected ? '選択中'
+      : row.sp === r.base ? '同種族' : '';
+    const nameHTML = split
+      ? `<span class="sp">${esc(SP[row.sp])}</span><span class="rank-badge-line">${badge ? `<span class="rank-mini-badge">${badge}</span>` : ''}</span>`
+      : `<span class="sp">${spName(row.sp)}${badge && row.sp !== ZAN ? `<span class="rank-mini-badge">${badge}</span>` : ''}</span>`;
+    return `
     <button type="button" class="rank-row${row.sp === r.selected ? ' is-selected' : ''}" data-action="rank-select" data-sp="${row.sp}">
       ${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
-      <span class="rank-main"><span class="sp">${spName(row.sp)}</span>${barHTML(row.value)}</span>
-      <span class="rank-value"><span class="v">${fmt(row.value)}</span><span class="unit">相性</span></span>
-    </button>`).join('') + '</div>';
+      <span class="rank-main">${nameHTML}</span>
+      <span class="rank-value"><span class="v">${fmt(row.value)}</span><span class="unit">相性値</span></span>
+    </button>`;
+  }).join('') + '</div>';
   renderRankingSub(pool);
 }
 function renderRankingSub(pool) {
   const r = state.ranking;
+  const head = $('#ranking-sub-head');
   const el = $('#ranking-sub');
-  if (r.selected < 0) { el.innerHTML = '<p class="hint">種族をタップすると、祖父母候補などが下に表示されます。</p>'; return; }
+  if (r.selected < 0) {
+    head.innerHTML = '';
+    el.innerHTML = '<p class="hint">種族をタップすると、横に祖父母候補などが表示されます。</p>';
+    return;
+  }
   const sel = r.selected, base = r.base;
   let rows = [];
   if (r.subMode === 'gp') {
-    rows = pool.map(g => {
-      const withParent = compat(sel, g), withChild = compat(base, g);
-      const add = Math.min(withParent, withChild);
-      const cap = withParent < withChild ? '親側で頭打ち' : withParent > withChild ? '育成側で頭打ち' : '同値';
-      return { sp: g, value: add, detail: `親と${fmt(withParent)}／育成と${fmt(withChild)}／${cap}` };
-    });
-  } else if (r.subMode === 'parent') {
-    rows = pool.map(p => {
-      const withChild = compat(base, p);
-      const gpParent = compat(p, sel), gpChild = compat(base, sel);
-      const add = Math.min(gpParent, gpChild);
-      const cap = gpParent < gpChild ? '親−祖父母で頭打ち' : gpParent > gpChild ? '育成−祖父母で頭打ち' : '同値';
-      return { sp: p, value: withChild + add, detail: `育成と${fmt(withChild)}＋祖父母加算${fmt(add)}／${cap}`, tappable: true };
-    });
+    rows = pool.map(g => ({
+      sp: g, value: Math.min(compat(sel, g), compat(base, g)),
+    }));
   } else {
-    rows = pool.map(q => {
-      const withChild = compat(base, q);
-      const selFather = compat(sel, q), selMother = compat(q, sel);
-      const pc = Math.max(selFather, selMother);
-      const orient = selFather >= selMother ? '選択=父・候補=母' : '選択=母・候補=父';
-      return { sp: q, value: withChild + pc, detail: `育成と${fmt(withChild)}＋父母相性${fmt(pc)}／${orient}` };
-    });
+    rows = pool.map(p => ({
+      sp: p,
+      value: compat(base, p) + Math.min(compat(p, sel), compat(base, sel)),
+    }));
   }
   sortRows(rows);
-  const titles = { gp: '祖父母候補（加算値順）', parent: '親候補（合計順、タップでその親の祖父母候補へ）', other: 'もう片方の親候補（合計順）' };
-  const subMax = r.subMode === 'gp' ? 51 : 92;
+  const titles = { gp: '祖父母ランキング', parent: '親候補ランキング' };
   const subUnit = r.subMode === 'gp' ? '加算' : '合計';
-  el.innerHTML = `<div class="sub-section">
-    <div class="section-title rank-sub-title"><span>育成：</span>${spWithIcon(base, 36)}<span>／選択：</span>${spWithIcon(sel, 36)}</div>
+  const scopeLabel = r.target === 'all' ? `全${pool.length}種族` : `手持ち${pool.length}種族`;
+  const orderLabel = r.order === 'desc' ? '高い順' : '低い順';
+  const childSp = r.dir === 'child' ? base : sel;
+  const otherLabel = r.subMode === 'gp' ? '親' : '祖父母';
+  const otherSp = r.dir === 'child' ? sel : base;
+  const explain = r.subMode === 'gp'
+    ? `加算値（親との相性と育成との相性の小さい方）が${orderLabel}です。祖父・祖母とも同じ基準です。左の種族をタップすると選択が替わります。`
+    : `合計（育成との相性＋祖父母の加算分）が${orderLabel}です。左の種族をタップすると選択が替わります。`;
+  head.innerHTML = `<div class="sub-section rank-panel">
+    <div class="rank-panel-top"><span class="rank-panel-badge">${titles[r.subMode]}</span>
+      <button type="button" class="btn small rank-close" data-action="rank-close">閉じる</button></div>
+    <div class="rank-panel-combo"><span>育成:</span>${spWithIcon(childSp, 36)}<span>× ${otherLabel}:</span>${spWithIcon(otherSp, 36)}</div>
+    <p class="hint">${explain}</p>
     <div class="segmented seg-gold" id="ranking-submode">
       <button type="button" data-action="rank-submode" data-mode="gp" class="${r.subMode === 'gp' ? 'is-active' : ''}">親→祖父母</button>
       <button type="button" data-action="rank-submode" data-mode="parent" class="${r.subMode === 'parent' ? 'is-active' : ''}">祖父母→親</button>
-      <button type="button" data-action="rank-submode" data-mode="other" class="${r.subMode === 'other' ? 'is-active' : ''}">もう片方の親</button>
     </div>
-    <p class="hint">${titles[r.subMode]}</p>
-    <div class="rank-list">${rows.map((row, i) => {
-      const inner = `${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
-        <span class="rank-main"><span class="sp">${spName(row.sp)}</span><span class="detail">${row.detail}</span>${barHTML(row.value, subMax)}</span>
-        <span class="rank-value"><span class="v">${fmt(row.value)}</span><span class="unit">${subUnit}</span></span>`;
-      return row.tappable
-        ? `<button type="button" class="rank-row" data-action="rank-parent" data-sp="${row.sp}">${inner}</button>`
-        : `<div class="rank-row">${inner}</div>`;
-    }).join('')}</div>
   </div>`;
+  el.innerHTML = `<div class="rank-col-head"><div class="rank-col-title">${titles[r.subMode]}</div>
+      <div class="rank-col-sub">${r.subMode === 'gp' ? '加算値' : '合計'}が${orderLabel}・${scopeLabel}</div></div>
+    <div class="rank-list">${rows.map((row, i) => {
+      const badge = row.sp === ZAN ? '推定（下限値）'
+        : row.sp === sel ? `${otherLabel}と同じ`
+        : row.sp === childSp ? '育成と同じ' : '';
+      return `
+      <div class="rank-row">${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
+        <span class="rank-main"><span class="sp">${esc(SP[row.sp])}</span><span class="rank-badge-line">${badge ? `<span class="rank-mini-badge">${badge}</span>` : ''}</span></span>
+        <span class="rank-value"><span class="v">${fmt(row.value)}</span><span class="unit">${subUnit}</span></span>
+      </div>`;
+    }).join('')}</div>`;
 }
 
 /* ---- タイラント ---- */
@@ -1235,15 +1250,24 @@ document.addEventListener('click', ev => {
     state.zanExclude = el.dataset.value === 'exclude';
     renderActive();
   } else if (action === 'rank-select') {
-    state.ranking.selected = +el.dataset.sp;
-    renderRanking();
+    const sp = +el.dataset.sp;
+    if (state.ranking.selected === sp) {
+      const sub = document.getElementById('ranking-sub');
+      if (sub) sub.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      state.ranking.selected = sp;
+      renderRanking();
+      const head = document.getElementById('ranking-sub-head');
+      if (head) head.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   } else if (action === 'rank-submode') {
     state.ranking.subMode = el.dataset.mode;
     renderRanking();
-  } else if (action === 'rank-parent') {
-    state.ranking.selected = +el.dataset.sp;
-    state.ranking.subMode = 'gp';
+  } else if (action === 'rank-close') {
+    state.ranking.selected = -1;
     renderRanking();
+    const res = document.getElementById('ranking-results');
+    if (res) res.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } else if (action === 'child-all') {
     const g = state.general;
     g.children = g.children.size === 34 ? new Set() : new Set(ALL_SPECIES);

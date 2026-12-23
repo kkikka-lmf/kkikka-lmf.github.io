@@ -216,8 +216,6 @@ div.rank-row{cursor:default}
 .rank-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .rank-main .sp{font-size:16px;font-weight:700;line-height:1.25}
 .rank-main .detail{color:var(--muted);font-size:11px;line-height:1.3}
-.compat-bar{display:block;height:8px;border-radius:999px;background:var(--surface2);overflow:hidden}
-.compat-bar>span{display:block;height:100%;border-radius:999px}
 .rank-value{display:flex;flex-direction:column;align-items:flex-end;gap:1px;flex:none}
 .rank-value .v{font-size:20px;font-weight:900;line-height:1.1}
 .rank-value .unit{font-size:10px;color:var(--muted);font-weight:700}
@@ -225,6 +223,34 @@ div.rank-row{cursor:default}
 .sub-section{margin-top:16px}
 .rank-sub-title{flex-wrap:wrap}
 .rank-sub-title .sp-name{font-size:15px}
+.rank-close{margin:0 0 0 auto}
+#ranking-sub-head,#ranking-sub,#ranking-results{scroll-margin-top:76px}
+.rank-panel{background:var(--surface);border:1px solid var(--border);border-radius:16px;
+  padding:12px 14px 2px;margin:14px 0 10px}
+.rank-panel-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rank-panel-badge{background:var(--accent);color:var(--on-accent);font-size:12px;font-weight:900;
+  border-radius:999px;padding:4px 12px}
+.rank-panel-combo{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px;
+  font-size:15px;font-weight:700}
+.rank-panel .hint{margin:8px 0 0}
+.rank-col-head{min-height:46px;display:flex;flex-direction:column;justify-content:center;padding:0 2px}
+.rank-col-title{display:flex;align-items:center;font-size:14px;font-weight:900}
+.rank-col-sub{font-size:11px;color:var(--muted);font-weight:700;line-height:1.35}
+.rank-mini-badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;
+  background:var(--surface2);color:var(--muted);font-size:10px;font-weight:900;vertical-align:2px}
+.rank-badge-line{display:block;height:15px;line-height:15px}
+.rank-badge-line .rank-mini-badge{margin-left:0;font-size:9px;padding:0 6px;vertical-align:0}
+/* 相性順位の横並び: 左=最初のランキング、右=次のランキング */
+.ranking-columns.is-split{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}
+.ranking-columns.is-split .rank-list{margin:0}
+.ranking-columns.is-split .rank-row{height:48px;padding:4px 6px;gap:6px}
+.ranking-columns.is-split .rank-row .rank-badge{width:26px;min-width:26px;height:24px;font-size:12px}
+.ranking-columns.is-split .rank-row .sp-icon{width:32px}
+.ranking-columns.is-split .rank-main .sp{font-size:13px;line-height:1.2;white-space:nowrap}
+.ranking-columns.is-split .rank-main .est{display:block;margin:1px 0 0;padding:0 3px;
+  font-size:7px;width:fit-content}
+.ranking-columns.is-split .rank-value .v{font-size:16px}
+.ranking-columns.is-split .rank-value .unit{display:none}
 
 /* 子血統選択 */
 .class-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:4px 0 6px}

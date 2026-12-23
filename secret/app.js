@@ -769,8 +769,10 @@
   // ---------- 絞り込みパネル ----------
   function chip(label, selected, onClick, opts) {
     opts = opts || {};
-    var b = el('button', 'chip' + (selected ? ' selected' : '') + (opts.pink ? ' pink' : ''));
+    var b = el('button', 'chip' + (selected ? ' selected' : '') + (opts.pink ? ' pink' : '') +
+      (opts.disabled ? ' disabled' : ''));
     b.type = 'button';
+    if (opts.disabled) b.disabled = true;
     if (opts.dot) {
       var dot = el('span', 'chip-dot');
       dot.style.background = opts.dot;
@@ -889,12 +891,17 @@
     noraHead.appendChild(modeToggle(f.noraMode, function (m) { f.noraMode = m; rerender(); }));
     noraGroup.appendChild(noraHead);
     var noraChips = el('div', 'chips');
-    var names = noraNamesInData();
-    if (!names.length) noraChips.appendChild(el('span', 'form-note', '記録にノラモン秘伝がまだありません'));
+    // 全26種を種類順に常時表示。未登録は薄表示・選択不可。
+    // 固定リストにない新しい名前が記録に増えたら末尾に追加する。
+    var inData = noraNamesInData();
+    var names = DATA.NORAMON_KNOWN.slice();
+    inData.forEach(function (name) { if (names.indexOf(name) < 0) names.push(name); });
     names.forEach(function (name) {
-      noraChips.appendChild(chip(name, f.nora.indexOf(name) >= 0, function () {
+      var registered = inData.indexOf(name) >= 0;
+      var selected = f.nora.indexOf(name) >= 0;
+      noraChips.appendChild(chip(name, selected, function () {
         toggleInArray(f.nora, name); rerender();
-      }));
+      }, { disabled: !registered && !selected }));
     });
     noraGroup.appendChild(noraChips);
     panel.appendChild(noraGroup);

@@ -15,6 +15,18 @@
   var KINDS = ['レア', 'ノーブル', 'ロード'];
   var CATEGORIES = ['ステータス', '適性', '技', '大会', 'ノラモン', 'ボスモン', 'モン類', 'EXトレ', 'ノーブル', 'ロード', '称号', 'ソロモン'];
   var BOSSMON_KNOWN = ['ハクタク・妖', 'イブリース', 'ヒノトリ', 'キジン', 'ムー', 'イルミネ'];
+  // ノラモン全26種。並びは旧シナリオ純血→混血→レア→シロゾー→新シナリオ純血→混血→レア→シロモッチー
+  // （各グループ内は零→近→中→遠）。絞り込みに常時表示し、未登録は薄表示・選択不可。
+  var NORAMON_KNOWN = [
+    'ニャー', 'ハム', 'ディノ', 'プラント',
+    'サンドゴーレム', 'ムネンド', 'カムイ', 'スピナー',
+    'マグマハート', 'グジラキング', 'フェニックス', 'スナイプ',
+    'シロゾー',
+    'カワズモー', 'ワーム', 'ガリ', 'ゲル',
+    'ラブカ', 'ハスタ', 'ステルナー', 'パッチニャーコ',
+    'ニャルラトホテプ', 'タクティクス', 'セイリュウ', 'ベルフェゴール',
+    'シロモッチー'
+  ];
   // 既知の秘伝名辞書（スクショ読み取りの照合用）。登録済みデータの秘伝名も実行時に加わる。
   var DICTIONARY = [
  {
@@ -404,6 +416,46 @@
  {
   "name": "中距離技（緑）",
   "category": "技"
+ },
+ {
+  "name": "ニャルラトホテプ",
+  "category": "ノラモン"
+ },
+ {
+  "name": "ラブカ",
+  "category": "ノラモン"
+ },
+ {
+  "name": "カワズモー",
+  "category": "ノラモン"
+ },
+ {
+  "name": "タクティクス",
+  "category": "ノラモン"
+ },
+ {
+  "name": "ハスタ",
+  "category": "ノラモン"
+ },
+ {
+  "name": "ワーム",
+  "category": "ノラモン"
+ },
+ {
+  "name": "セイリュウ",
+  "category": "ノラモン"
+ },
+ {
+  "name": "ステルナー",
+  "category": "ノラモン"
+ },
+ {
+  "name": "ガリ",
+  "category": "ノラモン"
+ },
+ {
+  "name": "シロモッチー",
+  "category": "ノラモン"
  }
 ];
   // 既知の閃き能力（保持能力）辞書。tier: foil=緑枠, ii=黄枠, i=青枠
@@ -428,7 +480,8 @@
     SPECIES_ORDER: SPECIES_ORDER,
     SPECIES: SPECIES_ORDER.slice(),
     COLORS: COLORS, KINDS: KINDS, CATEGORIES: CATEGORIES,
-    BOSSMON_KNOWN: BOSSMON_KNOWN, DICTIONARY: DICTIONARY, ABILITIES: ABILITIES
+    BOSSMON_KNOWN: BOSSMON_KNOWN, NORAMON_KNOWN: NORAMON_KNOWN,
+    DICTIONARY: DICTIONARY, ABILITIES: ABILITIES
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.SecretData;
 })(typeof window !== 'undefined' ? window : globalThis);
