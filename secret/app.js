@@ -72,15 +72,23 @@
     }
     return allSecrets(ind);
   }
+  // Muse版と同じく、ひらがな→カタカナに寄せて部分一致しやすくする
+  function foldSearch(text) {
+    return String(text == null ? '' : text).toLowerCase()
+      .replace(/[ぁ-ゖ]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) + 0x60); });
+  }
   function matchesIndividual(ind, f) {
     var secrets = scopedSecrets(ind, f);
     if (f.search) {
-      var q = f.search.toLowerCase();
-      var hay = [ind.name, ind.species, ind.color, ind.kind, ind.memo]
-        .concat((ind.sources || []).map(function (s) { return s.name; }))
-        .concat(secrets.map(function (s) { return s.name; }))
-        .join(' ').toLowerCase();
-      if (hay.indexOf(q) < 0) return false;
+      var q = foldSearch(f.search.trim());
+      // 検索対象はMuse版と同じ: 種族・名前・メモ・対象範囲の秘伝名と、
+      // 本人の秘伝だけのとき以外は伝授元の名前・種族。オーラ色・種別は含めない。
+      var haystacks = [ind.species, ind.name, ind.memo]
+        .concat(secrets.map(function (s) { return s.name; }));
+      if (f.scope !== 'body') {
+        (ind.sources || []).forEach(function (s) { haystacks.push(s.name, s.species); });
+      }
+      if (q && !haystacks.some(function (s) { return foldSearch(s).indexOf(q) >= 0; })) return false;
     }
     if (f.boss && !secrets.some(function (s) { return s.category === 'ボスモン' && s.name === f.boss; })) return false;
     if (f.nora.length) {
@@ -91,41 +99,121 @@
         : f.nora.some(function (n) { return noraNames[n]; });
       if (!hit) return false;
     }
-    if (f.cats.length && !secrets.some(function (s) { return f.cats.indexOf(s.category) >= 0; })) return false;
-    if (f.ranks.length && !secrets.some(function (s) { return f.ranks.indexOf(Number(s.stars)) >= 0; })) return false;
+    // カテゴリとランクは同じ秘伝で両方に合うものがあるかで判定する（Muse版と同じ）。
+    // ランクは星未記録を 'none'（ランクなし）として扱い、★1とはみなさない。
+    if (f.cats.length || f.ranks.length) {
+      var catRankHit = secrets.some(function (s) {
+        return (!f.cats.length || f.cats.indexOf(s.category) >= 0) &&
+          (!f.ranks.length || f.ranks.indexOf(s.stars == null ? 'none' : Number(s.stars)) >= 0);
+      });
+      if (!catRankHit) return false;
+    }
     if (f.kinds.length && f.kinds.indexOf(ind.kind) < 0) return false;
     if (f.colors.length && f.colors.indexOf(ind.color) < 0) return false;
     if (f.species.length && f.species.indexOf(ind.species) < 0) return false;
     return true;
   }
+  // 同点のときはMuse版と同じく新しい記録（idが大きい方）を先にする。
+  // WEB版のidは文字列もあるため、数値同士は数値で、それ以外は文字列で比べる。
+  function byIdDesc(a, b) {
+    var na = Number(a.id), nb = Number(b.id);
+    if (isFinite(na) && isFinite(nb) && String(a.id).trim() !== '' && String(b.id).trim() !== '') return nb - na;
+    return String(b.id).localeCompare(String(a.id));
+  }
+  // 並び順はMuse版と同じ4種: 更新が新しい順／種族順／秘伝が多い順／星数が多い順
   function sortIndividuals(list, sortKey) {
     var arr = list.slice();
-    var byName = function (a, b) { return String(a.name).localeCompare(String(b.name), 'ja'); };
+    var total = function (ind) {
+      return (ind.hiden || []).length +
+        (ind.sources || []).reduce(function (n, s) { return n + (s.hiden || []).length; }, 0);
+    };
+    var speciesIndex = function (ind) {
+      var i = DATA.SPECIES_ORDER.indexOf(ind.species);
+      return i < 0 ? DATA.SPECIES_ORDER.length : i;
+    };
     switch (sortKey) {
-      case 'updatedAsc': arr.sort(function (a, b) { return (a.updatedAt || 0) - (b.updatedAt || 0) || byName(a, b); }); break;
-      case 'nameAsc': arr.sort(byName); break;
-      case 'powerDesc': arr.sort(function (a, b) { return (b.totalPower || 0) - (a.totalPower || 0) || byName(a, b); }); break;
-      case 'powerAsc': arr.sort(function (a, b) { return (a.totalPower || 0) - (b.totalPower || 0) || byName(a, b); }); break;
-      case 'common3Desc': arr.sort(function (a, b) {
-        var sa = summaryOf(a), sb = summaryOf(b);
-        return sb.common3 - sa.common3 || sb.common2 - sa.common2 || byName(a, b);
-      }); break;
-      default: arr.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0) || byName(a, b); });
+      case 'species':
+        arr.sort(function (a, b) { return speciesIndex(a) - speciesIndex(b) || byIdDesc(a, b); }); break;
+      case 'hidenCount':
+        arr.sort(function (a, b) { return total(b) - total(a) || byIdDesc(a, b); }); break;
+      case 'stars':
+        arr.sort(function (a, b) {
+          return (b.stars == null ? -1 : b.stars) - (a.stars == null ? -1 : a.stars) || byIdDesc(a, b);
+        }); break;
+      default: // updatedDesc（更新が新しい順）
+        arr.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0) || byIdDesc(a, b); });
     }
     return arr;
+  }
+  // ロード記録の並び順もMuse版と同じ3種: 更新が新しい順／星数が多い順／保持能力が多い順
+  function sortLords(list, sortKey) {
+    var arr = list.slice();
+    switch (sortKey) {
+      case 'starsDesc':
+        arr.sort(function (a, b) {
+          return (b.stars == null ? -1 : b.stars) - (a.stars == null ? -1 : a.stars) || byIdDesc(a, b);
+        }); break;
+      case 'abilitiesDesc':
+        arr.sort(function (a, b) { return (b.abilities || []).length - (a.abilities || []).length || byIdDesc(a, b); }); break;
+      default: // updatedDesc
+        arr.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0) || byIdDesc(a, b); });
+    }
+    return arr;
+  }
+  // ボスモン絞り込み候補（Muse版と同じ）: 既知6種＋記録に現れた名前を、
+  // 持つ個体数（本人・伝授元のどこかに付いている個体を1体と数える）の多い順に並べる。
+  // 同数は既知リストの順。未登録（count 0）は薄く表示して選べなくする。
+  function bossOptions(individuals) {
+    var counts = {}, extra = [];
+    (individuals || []).forEach(function (ind) {
+      var names = {};
+      allSecrets(ind).forEach(function (s) {
+        if (s.category === 'ボスモン') names[s.name] = 1;
+      });
+      Object.keys(names).forEach(function (name) {
+        if (!(name in counts)) { counts[name] = 0; if (DATA.BOSSMON_KNOWN.indexOf(name) < 0) extra.push(name); }
+        counts[name]++;
+      });
+    });
+    var names = DATA.BOSSMON_KNOWN.concat(extra);
+    return names
+      .map(function (name) { return { name: name, count: counts[name] || 0 }; })
+      .sort(function (a, b) {
+        return b.count - a.count || names.indexOf(a.name) - names.indexOf(b.name);
+      });
+  }
+  // 絞り込みのカテゴリ候補: 候補11種＋登録済みの候補外カテゴリ（ソロモン等）。
+  // 候補外は件数の多い順（同数は名前順）で末尾に加える（Muse版の登録済みカテゴリと同じ）。
+  function categoryOptions(individuals) {
+    var counts = {};
+    (individuals || []).forEach(function (ind) {
+      allSecrets(ind).forEach(function (s) {
+        if (s.category && DATA.CATEGORIES.indexOf(s.category) < 0) {
+          counts[s.category] = (counts[s.category] || 0) + 1;
+        }
+      });
+    });
+    var extra = Object.keys(counts).sort(function (a, b) {
+      return counts[b] - counts[a] || a.localeCompare(b, 'ja');
+    });
+    return DATA.CATEGORIES.concat(extra);
   }
   function defaultLordFilter() {
     return { search: '', abilities: [], abilityMode: 'AND', colors: [], stars: [], sort: 'updatedDesc' };
   }
   function matchesLord(lord, f) {
     if (f.search) {
-      var q = f.search.toLowerCase();
-      var hay = [lord.name, lord.species, lord.color, lord.lordName, lord.memo]
+      var q = foldSearch(f.search.trim());
+      // 検索対象はMuse版と同じ: 名前・種族・ロード秘伝名・メモ・保持能力・
+      // 本人と伝授元の秘伝名・伝授元の名前。オーラ色・伝授元の種族は含めない。
+      var haystacks = [lord.name, lord.species, lord.lordName, lord.memo]
         .concat(lord.abilities || [])
-        .concat((lord.sources || []).map(function (src) { return src.name; }))
-        .concat(allSecrets(lord).map(function (sec) { return sec.name; }))
-        .join(' ').toLowerCase();
-      if (hay.indexOf(q) < 0) return false;
+        .concat((lord.hiden || []).map(function (sec) { return sec.name; }));
+      (lord.sources || []).forEach(function (src) {
+        haystacks.push(src.name);
+        (src.hiden || []).forEach(function (sec) { haystacks.push(sec.name); });
+      });
+      if (q && !haystacks.some(function (s) { return foldSearch(s).indexOf(q) >= 0; })) return false;
     }
     if (f.abilities.length) {
       var set = {};
@@ -136,15 +224,24 @@
       if (!hit) return false;
     }
     if (f.colors.length && f.colors.indexOf(lord.color) < 0) return false;
-    if (f.stars.length && f.stars.indexOf(Number(lord.stars)) < 0) return false;
+    if (f.stars.length && (lord.stars == null || f.stars.indexOf(Number(lord.stars)) < 0)) return false;
     return true;
+  }
+  // 星ランク: 未記録・読めない値は null（ランクなし）。★1とはみなさない。
+  function normalizeRankStars(v) {
+    if (v == null || v === '') return null;
+    var n = parseInt(v, 10);
+    if (!isFinite(n)) return null;
+    return Math.max(1, Math.min(6, n));
   }
   function normalizeSecret(s) {
     s = s || {};
     var name = String(s.name || '').trim();
-    var category = DATA.CATEGORIES.indexOf(s.category) >= 0 ? s.category : '大会';
+    // カテゴリ候補11種にない値（ソロモン等）も既存データとしてそのまま残す。
+    // 勝手に「大会」へ寄せると表示・検索が壊れるため。
+    var category = String(s.category || '').trim();
     if (category === 'ノーブル' || name === 'ノーブル' || /^高貴なる/.test(name)) { name = 'ノーブル'; category = 'ノーブル'; }
-    var stars = Math.max(1, Math.min(6, parseInt(s.stars != null ? s.stars : s.rankStars, 10) || 1));
+    var stars = normalizeRankStars(s.stars != null ? s.stars : s.rankStars);
     return { name: name, category: category, stars: stars };
   }
   var COLOR_ENUM = { red: '赤', blue: '青', yellow: '黄', green: '緑', white: '白', black: '黒' };
@@ -183,12 +280,17 @@
   }
   function normalizeIndividual(x) {
     x = x || {};
+    var kind = DATA.KINDS.indexOf(x.kind) >= 0 ? x.kind : (KIND_ENUM[x.kind] || x.kindLabel || 'レア');
+    // 星数（ノーブル／ロードの任意の数値。並び順「星数が多い順」で使う）。
+    // レアはMuse版と同じく未設定（null）にする。
+    var starsNum = x.stars == null || x.stars === '' ? null : parseInt(x.stars, 10);
     return {
       id: String(x.id || uid()),
       name: String(x.name || ''),
       species: normalizeSpeciesValue(x.species != null ? x.species : x.speciesIndex),
       color: COLOR_ENUM[x.color] || String(x.colorLabel || x.color || ''),
-      kind: DATA.KINDS.indexOf(x.kind) >= 0 ? x.kind : (KIND_ENUM[x.kind] || x.kindLabel || 'レア'),
+      kind: kind,
+      stars: kind === 'レア' || starsNum === null || !isFinite(starsNum) ? null : Math.max(0, Math.min(999, starsNum)),
       totalPower: x.totalPower == null || x.totalPower === '' ? null : Number(String(x.totalPower).replace(/,/g, '')) || null,
       memo: String(x.memo || ''),
       photo: normalizePhoto(x),
@@ -202,7 +304,8 @@
     x = x || {};
     var hiden = (x.hiden || []).map(normalizeSecret).filter(function (sec) { return sec.name; });
     var lordName = String(x.lordName || x.lordHidenName || '');
-    var stars = Math.max(1, Math.min(6, parseInt(x.stars, 10) || 1));
+    // ロード秘伝の星数も未記録は null（★1扱いしない。Muse版と同じ）
+    var stars = normalizeRankStars(x.stars);
     if (!hiden.length && lordName) hiden = [{ name: lordName, category: 'ロード', stars: stars }];
     var ownLord = hiden.filter(function (sec) { return sec.category === 'ロード'; })[0];
     if (ownLord) { lordName = ownLord.name; stars = ownLord.stars; }
@@ -261,7 +364,8 @@
 
   var Pure = {
     uid: uid, fmtNum: fmtNum, summaryOf: summaryOf, matchesIndividual: matchesIndividual,
-    sortIndividuals: sortIndividuals, matchesLord: matchesLord,
+    sortIndividuals: sortIndividuals, sortLords: sortLords, matchesLord: matchesLord,
+    bossOptions: bossOptions, categoryOptions: categoryOptions, foldSearch: foldSearch,
     normalizeIndividual: normalizeIndividual, normalizeLord: normalizeLord, normalizeSecret: normalizeSecret,
     serializeData: serializeData, parseImport: parseImport,
     defaultIndividualFilter: defaultIndividualFilter, defaultLordFilter: defaultLordFilter,
@@ -381,6 +485,7 @@
   }
   function starsHtml(stars) {
     var span = el('span', 'stars');
+    if (stars == null) return span; // ランクなしは星を出さない（Muse版と同じ）
     for (var i = 0; i < 3; i++) {
       var cls = stars <= 3 ? (i < stars ? 'star-y' : 'star-g') : (i < stars - 3 ? 'star-p' : 'star-y');
       var s = el('span', cls, '★');
@@ -430,8 +535,8 @@
     if (f.boss && sec.category === 'ボスモン' && sec.name === f.boss) return true;
     if (f.nora.length && sec.category === 'ノラモン' && f.nora.indexOf(sec.name) >= 0) return true;
     if (f.cats.length && f.cats.indexOf(sec.category) >= 0) return true;
-    if (f.ranks.length && sec.stars != null && f.ranks.indexOf(Number(sec.stars)) >= 0) return true;
-    if (f.search && sec.name.toLowerCase().indexOf(f.search.toLowerCase()) >= 0) return true;
+    if (f.ranks.length && f.ranks.indexOf(sec.stars == null ? 'none' : Number(sec.stars)) >= 0) return true;
+    if (f.search && foldSearch(sec.name).indexOf(foldSearch(f.search.trim())) >= 0) return true;
     return false;
   }
   function summaryBox(sum, showCards, lordMode) {
@@ -573,13 +678,9 @@
     var list = document.getElementById('list-lords');
     list.innerHTML = '';
     document.getElementById('tab-count-lords').textContent = state.lords.length;
-    var filtered = state.lords
-      .filter(function (l) { return matchesLord(l, ui.lordApplied); })
-      .sort(function (a, b) {
-        if (ui.lordApplied.sort === 'starsDesc') return (b.stars || 0) - (a.stars || 0);
-        if (ui.lordApplied.sort === 'abilitiesDesc') return b.abilities.length - a.abilities.length;
-        return (b.updatedAt || 0) - (a.updatedAt || 0);
-      });
+    var filtered = sortLords(
+      state.lords.filter(function (l) { return matchesLord(l, ui.lordApplied); }),
+      ui.lordApplied.sort);
     var countEl = document.getElementById('count-lords');
     var filtering = isFilterActive(ui.lordApplied, defaultLordFilter());
     countEl.hidden = !filtering;
@@ -625,14 +726,16 @@
     var lordLine = el('div', 'lord-line');
     lordLine.appendChild(el('span', 'lord-dot'));
     lordLine.appendChild(el('span', 'lord-name', lord.lordName || 'ロード秘伝'));
-    var starsText;
-    if (lord.stars >= 4) {
-      starsText = '★' + lord.stars;
-    } else {
-      starsText = '';
-      for (var i = 0; i < 3; i++) starsText += i < lord.stars ? '★' : '☆';
+    if (lord.stars != null) {
+      var starsText;
+      if (lord.stars >= 4) {
+        starsText = '★' + lord.stars;
+      } else {
+        starsText = '';
+        for (var i = 0; i < 3; i++) starsText += i < lord.stars ? '★' : '☆';
+      }
+      lordLine.appendChild(el('span', 'lord-stars' + (lord.stars >= 4 ? ' pink' : ''), starsText));
     }
-    lordLine.appendChild(el('span', 'lord-stars' + (lord.stars >= 4 ? ' pink' : ''), starsText));
     main.appendChild(lordLine);
     head.appendChild(main);
     head.appendChild(el('span', 'chevron', open ? '▾' : '▸'));
@@ -643,12 +746,12 @@
     head.addEventListener('click', toggleLordOpen);
     card.appendChild(head);
 
-    var q = ui.lordApplied.search.toLowerCase();
+    var q = foldSearch(ui.lordApplied.search.trim());
     function abilityHit(a) {
-      return (q && a.toLowerCase().indexOf(q) >= 0) || ui.lordApplied.abilities.indexOf(a) >= 0;
+      return (q && foldSearch(a).indexOf(q) >= 0) || ui.lordApplied.abilities.indexOf(a) >= 0;
     }
     function secretHitLord(sec) {
-      return !!(q && sec.name.toLowerCase().indexOf(q) >= 0);
+      return !!(q && foldSearch(sec.name).indexOf(q) >= 0);
     }
 
     if (!open) {
@@ -791,7 +894,7 @@
   }
   function modeToggle(mode, onChange) {
     var wrap = el('span', 'mode-toggle');
-    [['AND', '全部'], ['OR', 'どれか']].forEach(function (pair) {
+    [['OR', 'OR（どれか1つ）'], ['AND', 'AND（全部）']].forEach(function (pair) {
       var b = el('button', mode === pair[0] ? 'active' : '', pair[1]);
       b.type = 'button';
       b.addEventListener('click', function () { onChange(pair[0]); });
@@ -799,8 +902,26 @@
     });
     return wrap;
   }
+  // 未反映表示はMuse版と同じ文言。未反映のときはピンク太字の警告文にする。
+  function pendingNote(id, pending) {
+    var note = el('p', 'pending-note' + (pending ? ' is-pending' : ''),
+      pending
+        ? '未反映の条件があります。「検索」を押すと反映されます。'
+        : '条件を選んでもすぐには絞り込まれません。「検索」を押すと反映されます。');
+    note.id = id;
+    return note;
+  }
+  function refreshPendingNote(id, pending) {
+    var note = document.getElementById(id);
+    if (!note) return;
+    note.className = 'pending-note' + (pending ? ' is-pending' : '');
+    note.textContent = pending
+      ? '未反映の条件があります。「検索」を押すと反映されます。'
+      : '条件を選んでもすぐには絞り込まれません。「検索」を押すと反映されます。';
+  }
   function refreshFilterChrome() {
     var indDirty = JSON.stringify(ui.indPending) !== JSON.stringify(ui.indApplied);
+    refreshPendingNote('pending-note-individuals', indDirty);
     document.getElementById('btn-search-individuals').classList.toggle('dirty', indDirty);
     document.querySelector('#btn-filter-individuals .dot').hidden = !indDirty;
     var f = ui.indApplied;
@@ -813,6 +934,7 @@
     indCountEl.textContent = indCount || '';
 
     var lordDirty = JSON.stringify(ui.lordPending) !== JSON.stringify(ui.lordApplied);
+    refreshPendingNote('pending-note-lords', lordDirty);
     document.getElementById('btn-search-lords').classList.toggle('dirty', lordDirty);
     document.querySelector('#btn-filter-lords .dot').hidden = !lordDirty;
     var lf = ui.lordApplied;
@@ -855,7 +977,8 @@
     headBtns.appendChild(headSearch);
     head.appendChild(headBtns);
     panel.appendChild(head);
-    panel.appendChild(el('p', 'form-note', '条件は「検索」ボタンで反映されます'));
+    panel.appendChild(pendingNote('pending-note-individuals',
+      JSON.stringify(ui.indPending) !== JSON.stringify(ui.indApplied)));
     var scopeGroup = el('div', 'filter-group');
     scopeGroup.appendChild(el('h3', null, '検索・絞り込みの対象'));
     var scopeChips = el('div', 'chips');
@@ -868,26 +991,22 @@
     panel.appendChild(scopeGroup);
 
     var bossGroup = el('div', 'filter-group');
-    bossGroup.appendChild(el('h3', null, 'ボスモン秘伝'));
+    bossGroup.appendChild(el('h3', null, 'ボスモン秘伝（1種類だけ選べます）'));
     var bossChips = el('div', 'chips');
-    bossChips.appendChild(chip('指定なし', !f.boss, function () { f.boss = ''; rerender(); }));
-    // 既知6種に加え、記録に現れたボスモン名も選べるようにする
-    var bossNames = DATA.BOSSMON_KNOWN.slice();
-    state.individuals.forEach(function (ind) {
-      allSecrets(ind).forEach(function (s) {
-        if (s.category === 'ボスモン' && bossNames.indexOf(s.name) < 0) bossNames.push(s.name);
-      });
-    });
-    bossNames.forEach(function (name) {
-      bossChips.appendChild(chip(name, f.boss === name, function () {
-        f.boss = f.boss === name ? '' : name; rerender();
-      }));
+    // Muse版と同じ: 持つ個体数の多い順、未登録は薄く表示して選べない。
+    // 「指定なし」チップは出さず、選んだものをもう一度押すと解除する（単一選択）。
+    bossOptions(state.individuals).forEach(function (b) {
+      var selected = f.boss === b.name;
+      bossChips.appendChild(chip(b.name, selected, function () {
+        f.boss = f.boss === b.name ? '' : b.name; rerender();
+      }, { disabled: b.count === 0 && !selected }));
     });
     bossGroup.appendChild(bossChips);
     panel.appendChild(bossGroup);
 
     var noraGroup = el('div', 'filter-group');
-    var noraHead = el('h3', null, 'ノラモン秘伝');
+    var noraHead = el('h3', null, 'ノラモン秘伝（複数選択可・' +
+      (f.noraMode === 'AND' ? '選んだ全部が付いている個体' : '選んだうちどれか1つでも付いている個体') + '）');
     noraHead.appendChild(modeToggle(f.noraMode, function (m) { f.noraMode = m; rerender(); }));
     noraGroup.appendChild(noraHead);
     var noraChips = el('div', 'chips');
@@ -928,10 +1047,10 @@
         g.appendChild(chips);
         panel.appendChild(g);
       }
-      chipGroup('秘伝カテゴリ', DATA.CATEGORIES, f.cats);
-      chipGroup('秘伝ランク', [1, 2, 3, 4, 5, 6], f.ranks,
-        function (v) { return '★' + v; },
-        function (v) { return { pink: v >= 4 }; });
+      chipGroup('秘伝カテゴリ', categoryOptions(state.individuals), f.cats);
+      chipGroup('秘伝ランク（星）', [1, 2, 3, 4, 5, 6, 'none'], f.ranks,
+        function (v) { return v === 'none' ? 'ランクなし' : '★' + v; },
+        function (v) { return { pink: v !== 'none' && v >= 4 }; });
       chipGroup('種別', DATA.KINDS, f.kinds);
       chipGroup('オーラ色', DATA.COLORS, f.colors, null, colorChipOpts);
       var spGroup = el('div', 'filter-group');
@@ -951,15 +1070,15 @@
       var sortGroup = el('div', 'filter-group');
       sortGroup.appendChild(el('h3', null, '並び順'));
       var sortSel = el('select', 'sort-select');
-      [['updatedDesc', '更新が新しい順'], ['updatedAsc', '更新が古い順'], ['nameAsc', '名前順'],
-       ['powerDesc', '総合力が高い順'], ['powerAsc', '総合力が低い順'], ['common3Desc', '共通IIIが多い順']]
+      [['updatedDesc', '更新が新しい順'], ['species', '種族順'],
+       ['hidenCount', '秘伝が多い順'], ['stars', '星数が多い順']]
         .forEach(function (pair) {
           var opt = el('option', null, pair[1]);
           opt.value = pair[0];
           if (f.sort === pair[0]) opt.selected = true;
           sortSel.appendChild(opt);
         });
-      sortSel.addEventListener('change', function () { f.sort = sortSel.value; refreshFilterChrome(); });
+      sortSel.addEventListener('change', function () { f.sort = sortSel.value; rerender(); });
       sortGroup.appendChild(sortSel);
       panel.appendChild(sortGroup);
     }
@@ -1001,13 +1120,15 @@
     headBtns.appendChild(headSearch);
     head.appendChild(headBtns);
     panel.appendChild(head);
-    panel.appendChild(el('p', 'form-note', '条件は「検索」ボタンで反映されます'));
+    panel.appendChild(pendingNote('pending-note-lords',
+      JSON.stringify(ui.lordPending) !== JSON.stringify(ui.lordApplied)));
 
     var abilitySet = {};
     state.lords.forEach(function (l) { l.abilities.forEach(function (a) { abilitySet[a] = 1; }); });
     var abilities = Object.keys(abilitySet).sort(function (a, b) { return a.localeCompare(b, 'ja'); });
     var g1 = el('div', 'filter-group');
-    var head = el('h3', null, '保持能力');
+    var head = el('h3', null, '保持能力（複数選択可・' +
+      (f.abilityMode === 'AND' ? '選んだ全部を持っている記録' : '選んだうちどれか1つでも持っている記録') + '）');
     head.appendChild(modeToggle(f.abilityMode, function (m) { f.abilityMode = m; rerender(); }));
     g1.appendChild(head);
     var chips1 = el('div', 'chips');
@@ -1297,7 +1418,7 @@
         var add = el('button', 'btn small add-secret-btn', '＋秘伝を追加');
         add.type = 'button';
         add.addEventListener('click', function () {
-          sec.secrets.push({ name: '', category: '大会', stars: 1 });
+          sec.secrets.push({ name: '', category: '', stars: null });
           draw();
         });
         editor.appendChild(add);
@@ -1313,10 +1434,26 @@
         secret.name = nameInput.value;
         // 辞書にある名前ならカテゴリを合わせる
         var found = DATA.DICTIONARY.filter(function (d) { return d.name === secret.name; })[0];
-        if (found) { secret.category = found.category; catSel.value = found.category; }
+        if (found) {
+          secret.category = found.category;
+          // 候補11種にないカテゴリ（ソロモン等）でも選択肢を足して表示・保存できるようにする
+          if (!Array.prototype.some.call(catSel.options, function (o) { return o.value === found.category; })) {
+            var extraOpt = el('option', null, found.category);
+            extraOpt.value = found.category;
+            catSel.appendChild(extraOpt);
+          }
+          catSel.value = found.category;
+        }
       });
       var catSel = el('select');
-      DATA.CATEGORIES.forEach(function (c) {
+      var catValues = DATA.CATEGORIES.slice();
+      // 既存データの候補外カテゴリ（ソロモン等）は選択肢に残して壊さない
+      if (secret.category && catValues.indexOf(secret.category) < 0) catValues.push(secret.category);
+      var emptyCatOpt = el('option', null, 'カテゴリ');
+      emptyCatOpt.value = '';
+      if (!secret.category) emptyCatOpt.selected = true;
+      catSel.appendChild(emptyCatOpt);
+      catValues.forEach(function (c) {
         var opt = el('option', null, c);
         opt.value = c;
         if (c === secret.category) opt.selected = true;
@@ -1324,13 +1461,19 @@
       });
       catSel.addEventListener('change', function () { secret.category = catSel.value; });
       var starSel = el('select');
+      var noneOpt = el('option', null, 'ランクなし');
+      noneOpt.value = '';
+      if (secret.stars == null) noneOpt.selected = true;
+      starSel.appendChild(noneOpt);
       for (var st = 1; st <= 6; st++) {
         var opt2 = el('option', null, '★' + st);
         opt2.value = st;
         if (st === Number(secret.stars)) opt2.selected = true;
         starSel.appendChild(opt2);
       }
-      starSel.addEventListener('change', function () { secret.stars = Number(starSel.value); });
+      starSel.addEventListener('change', function () {
+        secret.stars = starSel.value === '' ? null : Number(starSel.value);
+      });
       row.appendChild(nameInput);
       row.appendChild(catSel);
       row.appendChild(starSel);
@@ -1381,6 +1524,14 @@
           candRow.appendChild(b);
         });
         if (secret.flags.starAmbiguous) {
+          var noneBtn = el('button', 'candidate-btn' + (secret.stars == null ? ' current' : ''), 'ランクなし');
+          noneBtn.type = 'button';
+          noneBtn.addEventListener('click', function () {
+            secret.stars = null;
+            secret.flags.starAmbiguous = false;
+            draw();
+          });
+          candRow.appendChild(noneBtn);
           for (var st2 = 1; st2 <= 6; st2++) {
             (function (stVal) {
               var sb = el('button', 'candidate-btn' + (Number(secret.stars) === stVal ? ' current' : ''), '★' + stVal);
@@ -1496,6 +1647,12 @@
         speciesSel.element));
       var kindRadio = kindPicker(initial.kind || 'レア');
       sheet.appendChild(formRow('種別（副血統）', kindRadio.element));
+      var starsInput = el('input');
+      starsInput.type = 'number';
+      starsInput.inputMode = 'numeric';
+      starsInput.placeholder = '例: 12';
+      starsInput.value = initial.stars == null ? '' : initial.stars;
+      sheet.appendChild(formRow('星数（任意・ノーブル／ロード）', starsInput));
       var colorRadio = colorPicker(initial.color);
       sheet.appendChild(formRow('オーラ色', colorRadio.element));
 
@@ -1532,6 +1689,7 @@
           id: existing ? existing.id : uid(),
           name: name, species: speciesSel.value, color: colorRadio.value,
           kind: kindRadio.value,
+          stars: starsInput.value === '' ? null : Number(starsInput.value),
           totalPower: powerInput.value === '' ? null : Number(powerInput.value),
           memo: memoInput.value, photo: photoEd.photo,
           hiden: sections[0].secrets,
@@ -1563,7 +1721,7 @@
     refreshSecretNameDatalist();
     var isOcr = !!ocrInitial;
     var initial = existing ? clone(existing) : (ocrInitial || {
-      name: '', species: '', color: '', kind: 'ロード', lordName: '', stars: 1, abilities: [],
+      name: '', species: '', color: '', kind: 'ロード', lordName: '', stars: null, abilities: [],
       memo: '', photo: null, totalPower: null, hiden: [],
       sources: [{ name: '', hiden: [] }, { name: '', hiden: [] }]
     });
@@ -1612,6 +1770,10 @@
       var lordNameInput = textInput(initial.lordName, '例: 紅華の先導者');
       cols2.appendChild(formRow('ロード秘伝名', lordNameInput));
       var starSel = el('select');
+      var noneLordOpt = el('option', null, 'ランクなし');
+      noneLordOpt.value = '';
+      if (initial.stars == null) noneLordOpt.selected = true;
+      starSel.appendChild(noneLordOpt);
       for (var st = 1; st <= 6; st++) {
         var opt = el('option', null, '★' + st);
         opt.value = st;
@@ -1707,7 +1869,7 @@
         var record = normalizeLord({
           id: existing ? existing.id : uid(),
           name: name, species: speciesSel.value, color: colorRadio.value, kind: kindRadio.value,
-          lordName: lordNameInput.value.trim(), stars: Number(starSel.value),
+          lordName: lordNameInput.value.trim(), stars: starSel.value === '' ? null : Number(starSel.value),
           abilities: abilityItems ? abilityItems.map(function (a) { return a.name; }) : abilitiesInput.value.split('\n'),
           hiden: sections[0].secrets,
           sources: [
@@ -2120,7 +2282,7 @@
       name: assembled.name, species: '', color: colorVote,
       kind: isLord ? 'ロード' : kind,
       lordName: ownLord ? ownLord.name : '',
-      stars: ownLord ? ownLord.stars : 1,
+      stars: ownLord ? ownLord.stars : null,
       abilities: abilities.map(function (a) { return a.name; }),
       abilityDetails: abilities,
       totalPower: assembled.totalPower, memo: '', photo: assembled.icon || null,
@@ -2309,11 +2471,11 @@
         state.lords.forEach(function (l) {
           if (!matchesLord(l, ui.lordApplied)) return;
           ui.lordOpenIds[l.id] = true;
-          var q = ui.lordApplied.search.toLowerCase();
+          var q = foldSearch(ui.lordApplied.search.trim());
           var abilityMatch = ui.lordApplied.abilities.length > 0 ||
-            (q && l.abilities.some(function (a) { return a.toLowerCase().indexOf(q) >= 0; }));
+            (q && l.abilities.some(function (a) { return foldSearch(a).indexOf(q) >= 0; }));
           var secretMatch = q && allSecrets(l).some(function (sec) {
-            return sec.name.toLowerCase().indexOf(q) >= 0;
+            return foldSearch(sec.name).indexOf(q) >= 0;
           });
           ui.lordViewIds[l.id] = abilityMatch && !secretMatch ? 'abilities' : 'secrets';
         });

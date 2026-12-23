@@ -8,6 +8,10 @@ const ZAN = SP_IDX['ザン'];
 const ALL_SPECIES = SP.map((_, i) => i);
 const ALL_COLORS = D.colors.map((_, i) => i);
 const ALL_TYPES = D.types.map((_, i) => i);
+// 種族の表示順はMuse版（ゲーム内主血統一覧）と同じ順。データindexとは別に表示・同値の並びだけこの順にする。
+const DISPLAY_ORDER = ['ピクシー','ドラゴン','ケンタウロス','ヘンガー','ゴーレム','ディノ','アローヘッド','ライガー','ハム','ガリ','グジラ','ニャー','ヒノトリ','スエゾー','モッチー','ジョーカー','ネンドロ','ゲル','ウンディーネ','プラント','モノリス','ワーム','ナーガ','カワズモー','キュービ','シンリュウ','デュラハン','ユグドラシル','キジン','メタルナー','ゴースト','イルミネ','アーク','ザン'].map(x => SP_IDX[x]);
+const ORDER_POS = Object.fromEntries(DISPLAY_ORDER.map((sp, i) => [sp, i]));
+const byDisplayOrder = (a, b) => ORDER_POS[a] - ORDER_POS[b];
 
 function compat(a, b) { return D.compat[a][b]; } // a=若い世代(子/親), b=古い世代(親/祖父母)。父母相性は compat(父,母)
 function fmt(n) { return (Math.round(n * 10) / 10).toString().replace(/\.0$/, ''); }
@@ -91,6 +95,43 @@ function searchCombinations(child, pools, bonus, limit) {
   return [...bestByPair.values()]
     .sort((a, b) => b.total - a.total || a.f.p - b.f.p || a.m.p - b.m.p)
     .slice(0, limit);
+}
+
+/* 相性順位（Muse版 RankingTab と同じ計算）。
+   dir='child'（育てる種族から見る）: 育成=基準、既知の1体=選んだ種族。
+   dir='parent'（親にする種族から見る）: 育成=選んだ種族、既知の1体=基準。
+   view='base': 基準との相性。'gp'（親→祖父母）: 祖父母候補の加算値
+   min(親との相性, 育成との相性)。'parent'（祖父母→親）: 既知の1体を祖父母とし、
+   親候補の合計 = 育成との相性 + min(親候補と祖父母の相性, 育成と祖父母の相性)。
+   同値は同順位（競技順位方式）。並びは値→タイブレーク（gpは親+育成との相性合計、
+   parentは上限で切る前の親候補と祖父母の相性、baseは値そのもの）→表示順。
+   低い順ではタイブレークも逆向き。 */
+function rankingRows(base, dir, selected, view, pool, order) {
+  const child = dir === 'child' ? base : selected;
+  const known = dir === 'child' ? selected : base;
+  const rows = pool.map(sp => {
+    if (view === 'base') {
+      const value = dir === 'child' ? compat(base, sp) : compat(sp, base);
+      return { sp, value, tie: value };
+    }
+    if (view === 'gp') {
+      const childValue = compat(child, sp);
+      const parentValue = compat(known, sp);
+      return { sp, value: Math.min(parentValue, childValue), tie: childValue + parentValue };
+    }
+    const gpParentValue = compat(sp, known);
+    const gpAddition = Math.min(gpParentValue, compat(child, known));
+    return { sp, value: compat(child, sp) + gpAddition, tie: gpParentValue };
+  });
+  const d = order === 'desc' ? 1 : -1;
+  rows.sort((a, b) => d * (b.value - a.value) || d * (b.tie - a.tie) || byDisplayOrder(a.sp, b.sp));
+  let prevValue = null, prevRank = 0;
+  rows.forEach((row, i) => {
+    row.rank = row.value === prevValue ? prevRank : i + 1;
+    prevValue = row.value;
+    prevRank = row.rank;
+  });
+  return rows;
 }
 
 function judgedChildren(selected, zanExclude) {
@@ -222,7 +263,7 @@ function applyFilterTap(current, value, allValues) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { D, SP, SP_IDX, ZAN, compat, fmt, bonusValue, rankSymbol,
     gpContribution, sideScore, totalScore, poolSpecies, searchCombinations,
-    judgedChildren, generalSingle, generalBoth, lordSearch, applyFilterTap };
+    judgedChildren, generalSingle, generalBoth, lordSearch, applyFilterTap, rankingRows, DISPLAY_ORDER };
 }
 
 /* ================= UI ================= */
@@ -231,10 +272,6 @@ const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
 const COLOR_HEX = ['#e5484d', '#3e8ef7', '#f5c518', '#30a46c', '#f4f4f5', '#26262b'];
 const ICON_FILE = { 'ガリ':'gali','ヒノトリ':'hinotori','メタルナー':'metalner','ユグドラシル':'yggdrasil','ザン':'zan','モッチー':'mocchi','ゲル':'gel','ウンディーネ':'undine','プラント':'plant','シンリュウ':'shinryu','アーク':'arc','ピクシー':'pixie','ドラゴン':'dragon','デュラハン':'dullahan','スエゾー':'suezo','ネンドロ':'nendoro','ナーガ':'naga','ケンタウロス':'centaur','ディノ':'dino','ライガー':'liger','ハム':'hamu','グジラ':'gujira','キュービ':'kyubi','アローヘッド':'arrowhead','ジョーカー':'joker','ワーム':'worm','カワズモー':'kawazumo','キジン':'kijin','ゴースト':'ghost','ヘンガー':'henger','ゴーレム':'golem','ニャー':'nyaa','モノリス':'monolith','イルミネ':'illumine' };
-// 種族の表示順はMuse版（ゲーム内主血統一覧）と同じ順。データindexとは別に表示だけこの順にする。
-const DISPLAY_ORDER = ['ピクシー','ドラゴン','ケンタウロス','ヘンガー','ゴーレム','ディノ','アローヘッド','ライガー','ハム','ガリ','グジラ','ニャー','ヒノトリ','スエゾー','モッチー','ジョーカー','ネンドロ','ゲル','ウンディーネ','プラント','モノリス','ワーム','ナーガ','カワズモー','キュービ','シンリュウ','デュラハン','ユグドラシル','キジン','メタルナー','ゴースト','イルミネ','アーク','ザン'].map(s => SP_IDX[s]);
-const ORDER_POS = Object.fromEntries(DISPLAY_ORDER.map((sp, i) => [sp, i]));
-const byDisplayOrder = (a, b) => ORDER_POS[a] - ORDER_POS[b];
 const IMPL_ENTRIES = D.implemented.map(([sp, color, type]) => ({ sp, color, type }));
 const LS_HAND = 'lmfCompat.hand.v1';
 const LS_SETTINGS = 'lmfCompat.settings.v1';
@@ -247,9 +284,19 @@ function iconHTML(i, size) {
 function spWithIcon(i, size, cls) {
   return `<span class="species-inline${cls ? ' ' + cls : ''}">${iconHTML(i, size)}<span class="sp-name">${spName(i)}</span></span>`;
 }
-function rankBadgeHTML(i, withSuffix) {
-  const cls = i === 0 ? ' rank-1' : i === 1 ? ' rank-2' : i === 2 ? ' rank-3' : '';
-  return `<span class="rank-badge${cls}">${i + 1}${withSuffix ? '位' : ''}</span>`;
+function rankBadgeHTML(i, withSuffix, colored) {
+  const rank = i + 1;
+  const cls = colored === false ? ''
+    : rank === 1 ? ' rank-1' : rank === 2 ? ' rank-2' : rank === 3 ? ' rank-3' : '';
+  return `<span class="rank-badge${cls}">${rank}${withSuffix ? '位' : ''}</span>`;
+}
+/* 空状態（Muse版と同じ文言・ボタン）。buttons: [{action,label}] */
+function emptyStateHTML(title, body, buttons) {
+  return `<div class="empty"><p class="empty-title">${title}</p>`
+    + (body ? `<p class="empty-body">${body}</p>` : '')
+    + (buttons || []).map(b =>
+      `<button type="button" class="btn primary empty-btn" data-action="${b.action}">${b.label}</button>`).join('')
+    + '</div>';
 }
 function trioHTML(unit, labels) {
   const cells = [[labels[0], unit.p, true], [labels[1], unit.g1, false], [labels[2], unit.g2, false]];
@@ -403,16 +450,6 @@ function bulkHTML(scope, slots) {
     <span class="slot-hint">タップして全枠にまとめて設定 ▾</span>
   </button>`;
 }
-function rankingFilterHTML(r) {
-  const summary = conditionSummary(r.types, r.colors) || '全色・全種別';
-  return `<button type="button" class="bulk-card${summary !== '全色・全種別' ? ' has-condition' : ''}"
-    data-action="open-ranking-filter"
-    aria-label="手持ちの絞り込みをタップして設定">
-    <span class="bulk-main"><span class="bulk-title">手持ちの絞り込み</span>
-    <span class="bulk-summary">${esc(summary)}</span></span>
-    <span class="slot-hint">タップして選ぶ ▾</span>
-  </button>`;
-}
 function slotsNote(slots, showFilters) {
   const fixed = slots.filter(s => s.fixed >= 0).length;
   const parts = [];
@@ -484,7 +521,6 @@ function familySideHTML(labels, unit, child) {
     </div>
   </div>`;
 }
-function emptyHTML(msg) { return `<div class="empty">${msg}</div>`; }
 function setSegmented(id, attr, value) {
   for (const btn of $$(`#${id} button`)) btn.classList.toggle('is-active', btn.dataset[attr] === value);
 }
@@ -513,42 +549,68 @@ function renderSearch() {
   const results = pools.every(p => p.length)
     ? searchCombinations(s.child, pools, bonus, 10) : [];
 
-  // 比較表示: 表示中モードの条件だけで計算。全血統ベストには種族固定だけ引き継ぐ。
+  // 比較表示（Muse版と同じ）: 「手持ちベスト／全血統ベスト／差」で、差は
+  // 表示モード側（全血統モードでは手持ち）−全血統なので0以下になる。
+  // 表示中モードの条件だけで計算し、全血統ベストには種族固定だけ引き継ぐ。
+  // 全血統モードの手持ちベストは表示中の種族固定だけを引き継ぎ、隠れた
+  // 枠の色・種別条件は無視する（全色・全種別で計算）。
   const allPools = s.slots.map(slot => slot.fixed >= 0 ? [slot.fixed] : ALL_SPECIES.slice());
   const allBest = searchCombinations(s.child, allPools, bonus, 1)[0];
   const handPools = s.slots.map(slot => poolSpecies(
     { colors: ALL_COLORS, types: ALL_TYPES, fixed: slot.fixed }, state.hand));
   const handBest = handPools.every(p => p.length)
     ? searchCombinations(s.child, handPools, bonus, 1)[0] : null;
-  const modeBest = results[0] || null;
-  let cmp;
-  if (s.mode === 'all') {
-    cmp = [['全血統ベスト', allBest && allBest.total], ['手持ちベスト', handBest && handBest.total],
-           ['差', handBest ? allBest.total - handBest.total : null]];
-  } else {
-    const label = s.mode === 'hand' ? '手持ちベスト' : '実装全種ベスト';
-    cmp = [[label, modeBest && modeBest.total], ['全血統ベスト', allBest.total],
-           ['差', modeBest ? allBest.total - modeBest.total : null]];
-  }
-  $('#search-compare').innerHTML = cmp.map(([k, v]) =>
-    `<div class="cmp"><div class="k">${k}</div><div class="v">${v == null ? '—' : fmt(v)}</div></div>`).join('');
+  const primaryLabel = s.mode === 'impl' ? '実装全種ベスト' : '手持ちベスト';
+  const primaryBest = s.mode === 'all' ? handBest : (results[0] || null);
+  $('#search-compare').innerHTML = (primaryBest && allBest) ? [
+    [primaryLabel, primaryBest.total],
+    ['全血統ベスト', allBest.total],
+    ['差', Math.round((primaryBest.total - allBest.total) * 10) / 10],
+  ].map(([k, v]) =>
+    `<div class="cmp"><div class="k">${k}</div><div class="v">${fmt(v)}</div></div>`).join('') : '';
+
+  const modeLabel = s.mode === 'hand' ? '手持ち' : s.mode === 'impl' ? '実装全種' : '全血統';
+  const heading = `<h2 class="result-heading">${iconHTML(s.child, 32)}<span>「${esc(SP[s.child])}」の${modeLabel}検索結果（上位${results.length}組）</span>`
+    + (s.child === ZAN ? '<span class="est">推定（下限値）</span>' : '')
+    + (bonus ? `<span class="heading-note">ボーナス+${fmt(bonus)}込み</span>` : '') + '</h2>';
 
   if (!results.length) {
-    $('#search-results').innerHTML = emptyHTML(s.mode === 'hand' && !state.hand.length
-      ? '手持ちが未登録です。「手持ち登録」タブで登録するか、「全血統」モードで探してください。'
-      : '条件に合う候補がありません。枠の色・種別条件を見直してください。');
+    const noKind = s.mode !== 'all' ? s.slots.findIndex(slot => slot.types.length === 0) : -1;
+    const noColor = s.mode !== 'all' ? s.slots.findIndex(slot => slot.colors.length === 0) : -1;
+    let empty;
+    if (s.mode === 'hand' && !state.hand.length) {
+      empty = emptyStateHTML('手持ちがまだ登録されていません。',
+        'オーラ色ごとに持っている種族とレア／ノーブル／ロードを登録すると、その中から検索できます。',
+        [{ action: 'go-hand', label: '手持ちを登録する' }]);
+    } else if (noKind >= 0) {
+      empty = emptyStateHTML(`${SEARCH_LABELS[noKind]}枠の種別を1つ以上選んでください。`,
+        'その枠をタップして「全種別」を押すか、レア／ノーブル／ロードを選んでください。');
+    } else if (noColor >= 0) {
+      empty = emptyStateHTML(`${SEARCH_LABELS[noColor]}枠のオーラ色を1つ以上選んでください。`,
+        'その枠をタップして「全色」を押すか、色を選んでください。');
+    } else if (s.mode === 'impl') {
+      empty = emptyStateHTML('枠ごとの条件に合う実装モンスターが不足していて、構成が作れません。',
+        '未実装の組み合わせ（例: 青ノーブル）は候補に入りません。条件のある枠をタップして色・種別を広げるか、下のボタンで全枠を全色・全種別に戻してください。',
+        [{ action: 'search-reset-slots', label: '全枠を全色・全種別に戻す' }]);
+    } else {
+      empty = emptyStateHTML('枠ごとの条件に合う手持ちが不足していて、構成が作れません。',
+        '条件のある枠をタップして色・種別を広げるか、下のボタンで全枠を全色・全種別に戻してください。',
+        [{ action: 'search-reset-slots', label: '全枠を全色・全種別に戻す' }]);
+    }
+    $('#search-results').innerHTML = heading + empty;
     return;
   }
-  $('#search-results').innerHTML = results.map((r, i) => `
+  $('#search-results').innerHTML = heading + results.map((r, i) => `
     <div class="card">
       <div class="card-top">${rankBadgeHTML(i, true)}
-        <span class="score">${fmt(r.total)}</span>${symbolHTML(r.total, false)}
-        <span class="card-sub">父母相性 ${fmt(r.parentsCompat)}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</span></div>
+        <span class="score">${fmt(r.total)}</span>${symbolHTML(r.total, false)}</div>
       <div class="family">
         ${familySideHTML(SIDE_LABELS_F, r.f, s.child)}
         ${familySideHTML(SIDE_LABELS_M, r.m, s.child)}
       </div>
-    </div>`).join('');
+      <p class="breakdown">内訳: 基礎224 + 子×父${fmt(compat(s.child, r.f.p))} + 子×母${fmt(compat(s.child, r.m.p))} + 父×母${fmt(r.parentsCompat)} + 祖父母${fmt(r.f.c1 + r.f.c2 + r.m.c1 + r.m.c2)}${bonus ? ` + ボーナス${fmt(bonus)}` : ''}</p>
+    </div>`).join('')
+    + `<p class="result-note">父母の種族ペアが同じ構成は最も高い1組だけを表示しています。同じ${s.mode === 'impl' ? '実装モンスター' : '手持ち'}は複数の枠で重複して使えます。</p>`;
 }
 
 /* ---- 相性順位 ---- */
@@ -557,42 +619,102 @@ function rankingPool() {
   if (r.target === 'all') return ALL_SPECIES.slice();
   return poolSpecies({ colors: r.colors, types: r.types, fixed: -1 }, state.hand);
 }
-function sortRows(rows) {
-  const dir = state.ranking.order === 'desc' ? -1 : 1;
-  return rows.sort((a, b) => dir * (a.value - b.value) || byDisplayOrder(a.sp, b.sp));
+function rankingEmptyHTML() {
+  const r = state.ranking;
+  if (!state.hand.length) {
+    return emptyStateHTML('手持ちがまだ登録されていません。',
+      'オーラ色ごとに持っている種族とレア／ノーブル／ロードを登録すると、選んだ色の手持ちでランキングできます。',
+      [{ action: 'go-hand', label: '手持ちを登録する' }]);
+  }
+  if (r.colors.length === 0) return emptyStateHTML('オーラ色を1つ以上選んでください。');
+  if (r.types.length === 0) return emptyStateHTML('種別を1つ以上選んでください。');
+  return emptyStateHTML('条件に合う手持ちがありません。',
+    '色や種別を追加するか、「全色」「全種別」を押してください。',
+    [{ action: 'ranking-reset-filter', label: '全色・全種別で表示する' }]);
 }
 function renderRanking() {
   const r = state.ranking;
   if (r.subMode !== 'gp' && r.subMode !== 'parent') r.subMode = 'gp';
-  $('#ranking-base-name').innerHTML = spName(r.base);
-  const baseIcon = $('#ranking-base-icon');
-  baseIcon.src = `icons/${ICON_FILE[SP[r.base]]}.jpg`;
-  baseIcon.alt = SP[r.base];
+  // 基準種族は相性検索の育てたい種族と共通（state.search.child と常に同じ）。
+  r.base = state.search.child;
   setSegmented('ranking-direction', 'dir', r.dir);
   setSegmented('ranking-target', 'target', r.target);
   setSegmented('ranking-order', 'order', r.order);
-  $('#ranking-filter').innerHTML = r.target === 'hand' ? rankingFilterHTML(r) : '';
   const pool = rankingPool();
-  $('#ranking-count').textContent = `対象 ${pool.length}種族`;
-  const split = r.selected >= 0 && pool.length > 0;
-  $('#ranking-columns').classList.toggle('is-split', split);
-  if (!pool.length) {
-    $('#ranking-sub-head').innerHTML = '';
-    $('#ranking-results').innerHTML = emptyHTML(state.hand.length
-      ? '条件に合う手持ちがありません。' : '手持ちが未登録です。「手持ち登録」タブで登録してください。');
-    $('#ranking-sub').innerHTML = '';
-    return;
+  const split = r.selected >= 0;
+
+  // 条件部（Muse版と同じ構成）: 対象 → 種別 → オーラ色 → 基準種族グリッド
+  // → 見る方向 → 相性値の読み方 → 並び順
+  if (r.target === 'hand') {
+    const handCount = state.hand.filter(e =>
+      r.colors.includes(e.color) && r.types.includes(e.type)).length;
+    $('#ranking-filter').innerHTML =
+      `<div class="ranking-filter-block"><div class="field-label">種別（複数選択可）</div>`
+      + filterRowHTML('ranking', 'type', r.types).replace('<div class="chip-label">種別</div>', '')
+      + `</div><div class="ranking-filter-block"><div class="ranking-filter-head">`
+      + `<span class="field-label">オーラ色（複数選択可）</span>`
+      + `<span class="ranking-count">対象 ${pool.length}種族・手持ち${handCount}件</span></div>`
+      + filterRowHTML('ranking', 'color', r.colors).replace('<div class="chip-label">オーラ色</div>', '')
+      + '</div>';
+  } else {
+    $('#ranking-filter').innerHTML = '';
   }
-  const rows = sortRows(pool.map(sp => ({
-    sp, value: r.dir === 'child' ? compat(r.base, sp) : compat(sp, r.base),
-  })));
+  const roleSuffix = split
+    ? (r.dir === 'child' ? '（育成モンスター）' : r.subMode === 'gp' ? '（親）' : '（祖父母）')
+    : '';
+  $('#ranking-base-label').textContent = `基準にする種族${roleSuffix}`;
+  $('#ranking-base-current').innerHTML =
+    `${iconHTML(r.base, 28)}<span class="sp-name">${esc(SP[r.base])}</span>`
+    + (r.base === ZAN ? '<span class="est">推定（下限値）</span>' : '');
+  $('#ranking-base-grid').innerHTML = DISPLAY_ORDER.map(i => `
+    <button type="button" class="species-cell${i === r.base ? ' is-on' : ''}"
+      data-action="ranking-base" data-sp="${i}" aria-pressed="${i === r.base}"
+      aria-label="基準種族 ${esc(SP[i])}${i === ZAN ? '（推定・下限値）' : ''}">
+      ${iconHTML(i, 32)}<span class="cell-name">${esc(SP[i])}</span>${i === ZAN ? '<span class="est">推定（下限値）</span>' : ''}
+    </button>`).join('');
+  for (const el of $$('[data-dir-note]')) {
+    el.textContent = el.dataset.dirNote === 'child'
+      ? (r.target === 'all' ? '相性の良い親・祖父母' : '手持ちの中で相性の良い親・祖父母')
+      : (r.target === 'all' ? '相性の良い育成種族' : '手持ちの中で相性の良い育成種族');
+  }
+  const scopeText = r.target === 'all' ? '全34種族' : '選んだ色×種別の手持ち種族';
+  $('#ranking-reading').innerHTML =
+    `<p>${r.dir === 'child'
+      ? `「${esc(SP[r.base])}」を育てるとき、${scopeText}の中で相性が良い順です。値は相性（子＝${esc(SP[r.base])}、親種族）で、相性表の向きに沿っています。`
+      : `「${esc(SP[r.base])}」を親・祖父母にするとき、${scopeText}の中で相性が良い順です。値は相性（育成種族、親＝${esc(SP[r.base])}）で、相性表の向きに沿っています。`}</p>
+    <ul>
+      <li>親枠（父・母）では、この値がそのまま1枠分ずつ合計に加算されます。</li>
+      <li>祖父母枠では加算は「親との相性」と「子との相性」の小さい方になるため、この値は上限（キャップ）です。親との相性が低いと、その分までしか入りません。</li>
+      <li>父×母同士の相性、基礎値224、共通秘伝・ノーブル星数のボーナスはこの値に含まれず、相性検索の合計で別に加算されます。</li>
+      <li>ランキングの種族をタップすると、その種族が親として選択状態になり、このランキングの右にその祖父母候補のランキングが追加表示されます（「親にする種族から見る」ではタップした種族が育成モンスターになります）。上の切り替えで「祖父母→親」にすると、選んだ種族を祖父母として親候補のランキングに切り替わります（「親にする種族から見る」では基準種族が祖父母になります）。</li>
+    </ul>`;
+  $('#ranking-count').textContent = `対象${pool.length}種族`;
+  $('#ranking-columns').classList.toggle('is-split', split);
+
+  const rows = rankingRows(r.base, r.dir, r.selected, 'base', pool, r.order);
   const scopeLabel = r.target === 'all' ? `全${pool.length}種族` : `手持ち${pool.length}種族`;
   const candLabel = r.dir === 'child' ? '親・祖父母候補' : '育成候補';
-  const leftTitle = split
-    ? `<div class="rank-col-head"><div class="rank-col-title">相性順位</div>
-       <div class="rank-col-sub">「${esc(SP[r.base])}」と相性がいい順（${candLabel}）・${scopeLabel}</div></div>`
-    : '';
-  $('#ranking-results').innerHTML = leftTitle + '<div class="rank-list">' + rows.map((row, i) => {
+  let headHTML;
+  if (split) {
+    headHTML = `<div class="rank-col-head"><div class="rank-col-title">相性順位</div>
+       <div class="rank-col-sub">「${esc(SP[r.base])}」と相性がいい順（${candLabel}）・${scopeLabel}</div></div>`;
+  } else {
+    const filterText = r.target === 'all'
+      ? '相性データのある全34種族が対象です。'
+      : `${r.colors.length === ALL_COLORS.length ? '全色' : r.colors.map(c => D.colors[c]).join('・') || '色未選択'}×${r.types.length === ALL_TYPES.length ? '全種別' : r.types.map(t => D.types[t]).join('・') || '種別未選択'}の手持ちが対象です。`;
+    const tapText = r.dir === 'child'
+      ? '種族をタップすると、その種族が親として選択状態になり、このランキングの右にその祖父母候補ランキングが表示されます。上の切り替えで「祖父母→親」にすると、その種族を祖父母にした親候補ランキングになります。'
+      : `種族をタップすると、その種族が育成モンスターとして選択状態になり、このランキングの右に親「${esc(SP[r.base])}」の祖父母候補ランキングが表示されます。上の切り替えで「祖父母→親」にすると、基準種族を祖父母にした親候補ランキングになります。`;
+    headHTML = `<h2 class="result-heading">${iconHTML(r.base, 32)}<span>「${esc(SP[r.base])}」と相性がいい${r.target === 'all' ? '全種族' : '手持ち'}（${candLabel}）</span>`
+      + (r.base === ZAN ? '<span class="est">推定（下限値）</span>' : '') + '</h2>'
+      + `<p class="result-note ranking-desc">${filterText}${tapText}</p>`;
+  }
+  if (!pool.length) {
+    $('#ranking-results').innerHTML = headHTML + rankingEmptyHTML();
+    renderRankingSub(pool);
+    return;
+  }
+  $('#ranking-results').innerHTML = headHTML + '<div class="rank-list">' + rows.map(row => {
     const badge = row.sp === ZAN ? '推定（下限値）'
       : split && row.sp === r.selected ? '選択中'
       : row.sp === r.base ? '同種族' : '';
@@ -601,7 +723,7 @@ function renderRanking() {
       : `<span class="sp">${spName(row.sp)}${badge && row.sp !== ZAN ? `<span class="rank-mini-badge">${badge}</span>` : ''}</span>`;
     return `
     <button type="button" class="rank-row${row.sp === r.selected ? ' is-selected' : ''}" data-action="rank-select" data-sp="${row.sp}">
-      ${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
+      ${rankBadgeHTML(row.rank - 1, false, r.order === 'desc')}${iconHTML(row.sp, 44)}
       <span class="rank-main">${nameHTML}</span>
       <span class="rank-value"><span class="v">${fmt(row.value)}</span><span class="unit">相性値</span></span>
     </button>`;
@@ -614,24 +736,13 @@ function renderRankingSub(pool) {
   const el = $('#ranking-sub');
   if (r.selected < 0) {
     head.innerHTML = '';
-    el.innerHTML = '<p class="hint">種族をタップすると、横に祖父母候補などが表示されます。</p>';
+    el.innerHTML = '';
     return;
   }
   const sel = r.selected, base = r.base;
-  let rows = [];
-  if (r.subMode === 'gp') {
-    rows = pool.map(g => ({
-      sp: g, value: Math.min(compat(sel, g), compat(base, g)),
-    }));
-  } else {
-    rows = pool.map(p => ({
-      sp: p,
-      value: compat(base, p) + Math.min(compat(p, sel), compat(base, sel)),
-    }));
-  }
-  sortRows(rows);
+  const rows = rankingRows(base, r.dir, sel, r.subMode, pool, r.order);
   const titles = { gp: '祖父母ランキング', parent: '親候補ランキング' };
-  const subUnit = r.subMode === 'gp' ? '加算' : '合計';
+  const subUnit = r.subMode === 'gp' ? '加算値' : '合計';
   const scopeLabel = r.target === 'all' ? `全${pool.length}種族` : `手持ち${pool.length}種族`;
   const orderLabel = r.order === 'desc' ? '高い順' : '低い順';
   const childSp = r.dir === 'child' ? base : sel;
@@ -651,17 +762,18 @@ function renderRankingSub(pool) {
     </div>
   </div>`;
   el.innerHTML = `<div class="rank-col-head"><div class="rank-col-title">${titles[r.subMode]}</div>
-      <div class="rank-col-sub">${r.subMode === 'gp' ? '加算値' : '合計'}が${orderLabel}・${scopeLabel}</div></div>
-    <div class="rank-list">${rows.map((row, i) => {
+      <div class="rank-col-sub">${subUnit}が${orderLabel}・${scopeLabel}</div></div>`
+    + (!pool.length ? rankingEmptyHTML()
+      : `<div class="rank-list">${rows.map(row => {
       const badge = row.sp === ZAN ? '推定（下限値）'
-        : row.sp === sel ? `${otherLabel}と同じ`
+        : row.sp === otherSp ? `${otherLabel}と同じ`
         : row.sp === childSp ? '育成と同じ' : '';
       return `
-      <div class="rank-row">${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
+      <div class="rank-row">${rankBadgeHTML(row.rank - 1, false, r.order === 'desc')}${iconHTML(row.sp, 44)}
         <span class="rank-main"><span class="sp">${esc(SP[row.sp])}</span><span class="rank-badge-line">${badge ? `<span class="rank-mini-badge">${badge}</span>` : ''}</span></span>
         <span class="rank-value"><span class="v">${fmt(row.value)}</span><span class="unit">${subUnit}</span></span>
       </div>`;
-    }).join('')}</div>`;
+    }).join('')}</div>`);
 }
 
 /* ---- タイラント ---- */
@@ -703,11 +815,21 @@ function renderTyrant() {
   }
   const required = tyrantRequiredIdxs();
   const selectedCount = required.filter(i => t.species[i] >= 0).length;
-  $('#tyrant-count').textContent = ` ${selectedCount}/${required.length}選択中`;
+  $('#tyrant-count').textContent = ` ${selectedCount}／${required.length}選択済み`;
   $('#tyrant-reset').disabled = selectedCount === 0;
+  const bonus0 = bonusValue(state.sharedBonus);
+  const tyrantHeading = `<h2 class="result-heading"><span>${t.ver === 'both' ? '育成血統ランキング' : '子血統ランキング'}（全34血統）</span>`
+    + (t.ver === 'single' ? '<span class="heading-note">固定値112＋指定3体との相性合計</span>' : '')
+    + (bonus0 ? `<span class="heading-note">ボーナス+${fmt(bonus0)}込み</span>` : '') + '</h2>';
   if (selectedCount < required.length) {
-    $('#tyrant-results').innerHTML = emptyHTML(t.ver === 'both'
-      ? '全枠を選択してください' : '指定する3体を選択してください');
+    const missing = required.filter(i => t.species[i] < 0);
+    const allLabels = [...SIDE_LABELS_F, ...SIDE_LABELS_M];
+    $('#tyrant-results').innerHTML = tyrantHeading + emptyStateHTML(
+      t.ver === 'both' ? '全枠を選択してください。' : '指定する3体を選択してください。',
+      `あと${missing.length}枠（${missing.map(i => allLabels[i]).join('・')}）が未選択です。`
+      + (t.ver === 'both'
+        ? '6枠そろうと、相性値の高い順に子血統ランキングが表示されます。'
+        : '3体そろうと、固定値112＋その3体との相性合計が高い順に子血統ランキングが表示されます。'));
     return;
   }
   const bonus = bonusValue(state.sharedBonus);
@@ -715,23 +837,26 @@ function renderTyrant() {
   const rows = ALL_SPECIES.map(child => {
     if (t.ver === 'both') {
       const total = totalScore(child, f, ff, fm, m, mf, mm, bonus);
-      const gp = gpContribution(child, f, ff) + gpContribution(child, f, fm)
-               + gpContribution(child, m, mf) + gpContribution(child, m, mm);
+      const fatherSide = sideScore(child, f, ff, fm);
+      const motherSide = sideScore(child, m, mf, mm);
       return { sp: child, value: total,
-               detail: `父と${fmt(compat(child, f))}・母と${fmt(compat(child, m))}・父母${fmt(compat(f, m))}・祖父母+${fmt(gp)}` };
+               detail: `父側${fmt(fatherSide)} + 母側${fmt(motherSide)} + 父×母${fmt(compat(f, m))} + 基礎224${bonus ? ` + ボーナス${fmt(bonus)}` : ''}` };
     }
     const base = t.side === 'f' ? 0 : 3;
     const [p, g1, g2] = [t.species[base], t.species[base + 1], t.species[base + 2]];
     const value = 112 + sideScore(child, p, g1, g2) + bonus;
+    const labels = t.side === 'f' ? SIDE_LABELS_F : SIDE_LABELS_M;
     return { sp: child, value,
-             detail: `親と${fmt(compat(child, p))}・祖父母+${fmt(gpContribution(child, p, g1) + gpContribution(child, p, g2))}` };
+             detail: `子×${labels[0]}${fmt(compat(child, p))} + ${labels[1]}${fmt(gpContribution(child, p, g1))} + ${labels[2]}${fmt(gpContribution(child, p, g2))} + 固定値112${bonus ? ` + ボーナス${fmt(bonus)}` : ''}` };
   }).sort((a, b) => b.value - a.value || byDisplayOrder(a.sp, b.sp));
-  $('#tyrant-results').innerHTML =
-    `<p class="hint">${t.ver === 'both' ? '子血統ランキング（全体値）' : '子血統ランキング（片親表示：112＋片側＋ボーナス）'}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</p>` +
+  $('#tyrant-results').innerHTML = tyrantHeading +
     '<div class="rank-list">' + rows.map((row, i) => `
-      <div class="rank-row">${rankBadgeHTML(i, false)}${iconHTML(row.sp, 44)}
+      <div class="rank-row">${rankBadgeHTML(i, true)}${iconHTML(row.sp, 44)}
         <span class="rank-main"><span class="sp">${spName(row.sp)}</span><span class="detail">${row.detail}</span></span>
-        <span class="rank-value"><span class="v">${fmt(row.value)}</span>${symbolHTML(row.value, t.ver === 'single')}</span></div>`).join('') + '</div>';
+        <span class="rank-value"><span class="v">${fmt(row.value)}</span>${symbolHTML(row.value, t.ver === 'single')}</span></div>`).join('') + '</div>'
+    + `<p class="result-note">${t.ver === 'both'
+      ? '相性値は相性検索と同じ計算式です（基礎224＋子×父＋子×母＋父×母＋祖父母4枠の加算分＋ボーナス）。祖父母の加算分は「親との相性」と「子との相性」の小さい方です。'
+      : '合計は「固定値112（基礎224の半分）＋子×指定した親＋祖父枠の加算分＋祖母枠の加算分＋ボーナス」です。祖父母の加算分は「指定した親との相性」と「子との相性」の小さい方です。ランク表示は父母相性を0とし、反対側も同じ値・同じボーナスと仮定した目安で、全体基準を2で割った値です（片側330〜♛王冠／307〜☆／245〜◎／187〜○／127.5〜△）。父母相性が付く分、実際の全体はその分高くなります。'}</p>`;
 }
 
 /* ---- 汎用検索 ---- */
@@ -762,7 +887,7 @@ function valueChipsHTML(children, valueOf, reachAt, half, judged) {
   return '<div class="value-chips">' + children.map(c => {
     const v = valueOf(c);
     const isMin = judgeSet.includes(c) && v === minValue;
-    return `<span class="value-chip${v >= reachAt ? ' reach' : ''}${isMin ? ' is-min' : ''}">${iconHTML(c, 24)}<span class="chip-sp">${spName(c)}</span><b>${fmt(v)}</b><span class="chip-rank">${rankSymbol(v, half)}</span>${isMin ? '<span class="min-label">最低</span>' : ''}</span>`;
+    return `<span class="value-chip${v >= reachAt ? ' reach' : ''}${isMin ? ' is-min' : ''}">${iconHTML(c, 24)}<span class="chip-sp">${spName(c)}</span><b>${fmt(v)}</b><span class="chip-rank">${rankSymbol(v, half)}</span>${isMin && children.length > 1 ? '<span class="min-label">最低</span>' : ''}</span>`;
   }).join('') + '</div>';
 }
 function renderGeneral() {
@@ -787,23 +912,62 @@ function renderGeneral() {
   $('#general-slots-note').textContent = slotsNote(activeSlots, true);
 
   const selected = [...g.children].sort(byDisplayOrder);
-  if (!selected.length) {
-    $('#general-results').innerHTML = emptyHTML('子血統を選んでください。選んだ全部に広く相性が取れる手持ちの組み合わせを探します。');
-    g.lastResults = [];
-    return;
-  }
-  const judged = judgedChildren(selected, state.zanExclude);
   const bonus = bonusValue(state.sharedBonus);
   const poolsA = g.slotsA.map(slot => poolSpecies(slot, state.hand));
   const poolsB = g.slotsB.map(slot => poolSpecies(slot, state.hand));
   const needPools = g.ver === 'single' ? poolsA : [...poolsA, ...poolsB];
-  if (!needPools.every(p => p.length)) {
-    $('#general-results').innerHTML = emptyHTML(state.hand.length
-      ? '条件に合う手持ちがありません。枠の色・種別条件を見直してください。'
-      : '手持ちが未登録です。「手持ち登録」タブで登録してください。');
+  const slotLabels = g.ver === 'single' ? SIDE_LABELS_SINGLE : SEARCH_LABELS;
+  const headingFor = n => `<h2 class="result-heading"><span>組み合わせランキング（上位${n}組）</span>`
+    + `<span class="heading-note">${g.ver === 'single' ? '片親3枠' : '両親6枠'}・${g.judge === 'min' ? '最低値優先' : '平均優先'}</span>`
+    + (bonus ? `<span class="heading-note">ボーナス+${fmt(bonus)}込み</span>` : '') + '</h2>';
+  // 空状態の優先順位・文言・ボタンはMuse版と同じ
+  const noKind = activeSlots.findIndex(slot => slot.types.length === 0);
+  const noColor = activeSlots.findIndex(slot => slot.colors.length === 0);
+  const noCand = needPools.findIndex(pool => !pool.length);
+  let empty = null;
+  if (!state.hand.length) {
+    empty = emptyStateHTML('手持ちがまだ登録されていません。',
+      'オーラ色ごとに持っている種族とレア／ノーブル／ロードを登録すると、その中から組み合わせを探せます。',
+      [{ action: 'go-hand', label: '手持ちを登録する' }]);
+  } else if (!selected.length) {
+    empty = emptyStateHTML('子血統を1つ以上選んでください。',
+      '気に入っている血統を複数選ぶと、その全部に広く相性が取れる組み合わせを手持ちから探します。');
+  } else if (noKind >= 0) {
+    empty = emptyStateHTML(`${slotLabels[noKind]}枠の種別を1つ以上選んでください。`,
+      'その枠をタップして「全種別」を押すか、レア／ノーブル／ロードを選んでください。');
+  } else if (noColor >= 0) {
+    empty = emptyStateHTML(`${slotLabels[noColor]}枠のオーラ色を1つ以上選んでください。`,
+      'その枠をタップして「全色」を押すか、色を選んでください。');
+  } else if (noCand >= 0) {
+    empty = emptyStateHTML(`${slotLabels[noCand]}枠の条件に合う手持ちがありません。`,
+      '条件のある枠をタップして色・種別を広げるか、下のボタンで全色・全種別に戻してください。',
+      [{ action: 'general-reset-slots', label: '全色・全種別に戻す' }]);
+  }
+  if (empty) {
+    $('#general-results').innerHTML = headingFor(0) + empty;
     g.lastResults = [];
     return;
   }
+  const judged = judgedChildren(selected, state.zanExclude);
+  // カード上部: 主指標は判定に合わせて最低値／平均を入れ替える（Muse版と同じ）。
+  // 片親3枠では主・副ともランク記号付き、両親6枠では記号なし。
+  const cardTop = (r, i, half) => {
+    const primaryLabel = g.judge === 'min' ? '最低値' : '平均';
+    const primary = (g.judge === 'min' ? r.min : r.avg) + bonus;
+    const secondaryLabel = g.judge === 'min' ? '平均' : '最低値';
+    const secondary = (g.judge === 'min' ? r.avg : r.min) + bonus;
+    return `<div class="card-top">${rankBadgeHTML(i, true)}
+      <span class="score-label">${primaryLabel}</span><span class="score">${fmt(primary)}</span>${half ? symbolHTML(primary, true) : ''}
+      <span class="card-sub">${secondaryLabel} ${fmt(secondary)}${half ? ' ' + symbolHTML(secondary, true) : ''}</span></div>`;
+  };
+  const note = `<p class="result-note">同じ種族構成の組み合わせ（${g.ver === 'single' ? '祖父母2枠を入れ替えただけの構成' : '父母を入れ替えただけの構成も含む'}）は1組だけを表示しています。同じ手持ちは複数の枠で重複して使えます。`
+    + (bonus
+      ? `最低値・平均・子血統ごとの値にはボーナス+${fmt(bonus)}が含まれています。`
+      : '共通秘伝・ノーブル星数を入力すると、最低値・平均・子血統ごとの値にボーナスが加算されます。')
+    + (g.ver === 'single'
+      ? '表示値には固定値112（基礎224の半分）が含まれています。ランク表示は父母相性を0とし、反対側も同じ値・同じボーナスと仮定した目安で、全体基準を2で割った値です（片側330〜♛王冠／307〜☆／245〜◎／187〜○／127.5〜△）。父母相性が付く分、実際の全体はその分高くなります。カードをタップすると、その組み合わせを片側（ノーブル側）として反対側（ロード側）の組み合わせを探せます。'
+      : '')
+    + '</p>';
   if (g.ver === 'single') {
     // ボーナスは全候補に同額乗るだけなので、検索結果はボーナスなしでキャッシュし表示時に足す
     const cacheKey = JSON.stringify(['single', judged, poolsA, g.judge]);
@@ -813,16 +977,14 @@ function renderGeneral() {
     }
     const results = g.cacheResults;
     g.lastResults = results;
-    $('#general-results').innerHTML =
-      '<p class="hint">片親表示（112＋片側＋ボーナス）。カードをタップすると、その組み合わせをノーブル側に固定してロード側で王冠を狙う画面が開きます。</p>' +
+    $('#general-results').innerHTML = headingFor(results.length) +
       results.map((r, i) => `
       <div class="card tappable" data-action="general-card" data-index="${i}" role="button" tabindex="0">
-        <div class="card-top">${rankBadgeHTML(i, true)}
-          <span class="score-label">最低値</span><span class="score">${fmt(r.min + bonus)}</span>${symbolHTML(r.min + bonus, true)}
-          <span class="card-sub">平均 ${fmt(r.avg + bonus)}${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</span></div>
+        ${cardTop(r, i, true)}
         ${trioHTML(r, SIDE_LABELS_SINGLE)}
         ${valueChipsHTML(selected, c => 112 + sideScore(c, r.p, r.g1, r.g2) + bonus, 330, true, judged)}
-      </div>`).join('');
+        <span class="card-tap-footer">タップで反対側（ロード側）の組み合わせを探す →</span>
+      </div>`).join('') + note;
   } else {
     const parentsFixed = g.slotsA[0].fixed >= 0 || g.slotsB[0].fixed >= 0;
     const cacheKey = JSON.stringify(['both', judged, poolsA, poolsB, g.judge, parentsFixed]);
@@ -832,20 +994,17 @@ function renderGeneral() {
     }
     const results = g.cacheResults;
     g.lastResults = [];
-    $('#general-results').innerHTML =
-      `<p class="hint">全体値（224＋両側＋父母相性＋ボーナス）${bonus ? `／ボーナス+${fmt(bonus)}込み` : ''}</p>` +
+    $('#general-results').innerHTML = headingFor(results.length) +
       results.map((r, i) => `
       <div class="card">
-        <div class="card-top">${rankBadgeHTML(i, true)}
-          <span class="score-label">最低値</span><span class="score">${fmt(r.min + bonus)}</span>${symbolHTML(r.min + bonus, false)}
-          <span class="card-sub">平均 ${fmt(r.avg + bonus)}／父母相性 ${fmt(r.parentsCompat)}</span></div>
-        ${valueChipsHTML(selected, c => 224 + sideScore(c, r.f.p, r.f.g1, r.f.g2)
-          + sideScore(c, r.m.p, r.m.g1, r.m.g2) + r.parentsCompat + bonus, 660, false, judged)}
+        ${cardTop(r, i, false)}
         <div class="family">
           ${familySideHTML(SIDE_LABELS_F, r.f, -1)}
           ${familySideHTML(SIDE_LABELS_M, r.m, -1)}
         </div>
-      </div>`).join('');
+        ${valueChipsHTML(selected, c => 224 + sideScore(c, r.f.p, r.f.g1, r.f.g2)
+          + sideScore(c, r.m.p, r.m.g1, r.m.g2) + r.parentsCompat + bonus, 660, false, judged)}
+      </div>`).join('') + note;
   }
 }
 
@@ -868,9 +1027,22 @@ function renderLord() {
 
   const pools = state.lordSlots.map(slot => poolSpecies(slot, state.hand));
   if (!pools.every(p => p.length)) {
-    $('#lord-results').innerHTML = emptyHTML(state.hand.length
-      ? '条件に合う手持ちがありません。枠の色・種別条件を見直してください。'
-      : '手持ちが未登録です。「手持ち登録」タブで登録してください。');
+    const noKind = state.lordSlots.findIndex(slot => slot.types.length === 0);
+    const noColor = state.lordSlots.findIndex(slot => slot.colors.length === 0);
+    const noCand = pools.findIndex(pool => !pool.length);
+    $('#lord-results').innerHTML =
+      noKind >= 0
+        ? emptyStateHTML(`${SIDE_LABELS_SINGLE[noKind]}枠の種別を1つ以上選んでください。`,
+            'その枠をタップして「全種別」を押すか、レア／ノーブル／ロードを選んでください。')
+      : noColor >= 0
+        ? emptyStateHTML(`${SIDE_LABELS_SINGLE[noColor]}枠のオーラ色を1つ以上選んでください。`,
+            'その枠をタップして「全色」を押すか、色を選んでください。')
+      : emptyStateHTML(
+            noCand >= 0
+              ? `${SIDE_LABELS_SINGLE[noCand]}枠の条件に合う手持ちがありません。`
+              : '枠ごとの条件に合う手持ちが不足していて、組み合わせが作れません。',
+            '条件のある枠をタップして色・種別を広げるか、下のボタンで全色・全種別に戻してください。',
+            [{ action: 'lord-reset-slots', label: '全色・全種別に戻す' }]);
     return;
   }
   const bonusTotal = bonusValue(state.sharedBonus) + bonusValue(state.lordBonus);
@@ -1151,18 +1323,34 @@ document.addEventListener('click', ev => {
 
   if (action === 'pick-search-child') {
     openSpeciesPicker('育てたい種族を選ぶ', state.search.child, false, sp => {
-      state.search.child = sp; renderSearch();
+      // 育てたい種族（相性検索）と基準種族（相性順位）は共通
+      state.search.child = sp; state.ranking.base = sp; renderSearch();
     });
-  } else if (action === 'pick-ranking-base') {
-    openSpeciesPicker('基準種族を選ぶ', state.ranking.base, false, sp => {
-      state.ranking.base = sp; state.ranking.selected = -1; renderRanking();
-    });
+  } else if (action === 'ranking-base') {
+    state.search.child = +el.dataset.sp;
+    state.ranking.base = +el.dataset.sp;
+    renderRanking();
+  } else if (action === 'go-hand') {
+    switchTab('hand');
+  } else if (action === 'search-reset-slots') {
+    clearSlotConditions(state.search.slots);
+    renderSearch();
+  } else if (action === 'general-reset-slots') {
+    const slots = state.general.ver === 'single' ? state.general.slotsA
+      : [...state.general.slotsA, ...state.general.slotsB];
+    clearSlotConditions(slots);
+    renderGeneral();
+  } else if (action === 'lord-reset-slots') {
+    clearSlotConditions(state.lordSlots);
+    renderLord();
+  } else if (action === 'ranking-reset-filter') {
+    state.ranking.colors = ALL_COLORS.slice();
+    state.ranking.types = ALL_TYPES.slice();
+    renderRanking();
   } else if (action === 'open-slot') {
     openSlotSheet(el.dataset.scope, el.dataset.label);
   } else if (action === 'open-bulk') {
     openFilterSheet(el.dataset.scope);
-  } else if (action === 'open-ranking-filter') {
-    openFilterSheet('ranking');
   } else if (action === 'open-tyrant') {
     openTyrantSheet(+el.dataset.idx, el.dataset.label);
   } else if (action === 'pick-species') {

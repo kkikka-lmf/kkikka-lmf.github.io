@@ -58,28 +58,30 @@
   <!-- 相性順位 -->
   <section id="panel-ranking" class="panel">
     <div class="field-label">ランキング対象</div>
-    <div class="segmented seg-ring" id="ranking-target" role="group" aria-label="対象">
-      <button type="button" data-target="all">全部</button>
-      <button type="button" data-target="hand">手持ち</button>
+    <div class="segmented seg-ring" id="ranking-target" role="group" aria-label="ランキング対象">
+      <button type="button" data-target="all"><span class="seg-main">全部</span><span class="seg-note">相性データのある全34種族</span></button>
+      <button type="button" data-target="hand"><span class="seg-main">手持ち</span><span class="seg-note">種別×オーラ色で絞り込み</span></button>
     </div>
     <div id="ranking-filter"></div>
-    <div class="species-select-card">
-      <img id="ranking-base-icon" class="sp-icon icon-48" src="icons/pixie.jpg" alt="ピクシー">
-      <button type="button" class="species-head-btn grow" data-action="pick-ranking-base" aria-label="基準にする種族をアイコンで選ぶ">
-        <span class="field-label">基準にする種族</span>
-        <span class="species-head-name"><span id="ranking-base-name">ピクシー</span><span class="pick-arrow">▾</span></span>
-      </button>
+    <div class="ranking-base-head">
+      <span class="field-label" id="ranking-base-label">基準にする種族</span>
+      <span class="ranking-base-current" id="ranking-base-current"></span>
     </div>
+    <div id="ranking-base-grid" class="child-grid ranking-base-grid" role="group" aria-label="基準にする種族"></div>
     <div class="segmented seg-ring" id="ranking-direction" role="group" aria-label="見る方向">
-      <button type="button" data-dir="child">育てる種族から見る</button>
-      <button type="button" data-dir="parent">親にする種族から見る</button>
+      <button type="button" data-dir="child"><span class="seg-main">育てる種族から見る</span><span class="seg-note" data-dir-note="child"></span></button>
+      <button type="button" data-dir="parent"><span class="seg-main">親にする種族から見る</span><span class="seg-note" data-dir-note="parent"></span></button>
     </div>
+    <details class="fold" id="ranking-reading-fold">
+      <summary><span>相性値の読み方</span></summary>
+      <div id="ranking-reading" class="reading-body"></div>
+    </details>
     <div class="row wrap gap ranking-order-row">
       <div class="segmented seg-pill small-seg" id="ranking-order" role="group" aria-label="並び順">
         <button type="button" data-order="desc">高い順</button>
         <button type="button" data-order="asc">低い順</button>
       </div>
-      <span class="summary-note" id="ranking-count"></span>
+      <span class="ranking-count" id="ranking-count"></span>
     </div>
     <div id="ranking-sub-head"></div>
     <div id="ranking-columns" class="ranking-columns">
@@ -141,7 +143,6 @@
         <summary><span>共通秘伝・加算値（任意）</span><span class="bonus-note" data-bonus-note></span></summary>
         <div data-bonus-ui></div>
       </details>
-      <div class="section-title"><span>組み合わせランキング</span></div>
       <div id="general-results" class="results"></div>
     </div>
     <div id="lord-main" hidden>
@@ -193,14 +194,14 @@
 
 <footer>
   <details class="fold">
-    <summary>使い方・計算式・ランク目安・出典</summary>
+    <summary>ランク目安・データ出典・ザンの推定について</summary>
     <div class="footer-body">
-      <p><strong>計算式</strong>：224＋子と父の相性＋子と母の相性＋父母相性＋祖父母4体分＋ボーナス。祖父母1体分は「親との相性」と「子との相性」の小さい方。父母相性は向きで値が変わるため、通常は高い向きを自動採用します（枠で父・母を指定したときだけ方向固定）。</p>
-      <p><strong>ボーナス</strong>：共通秘伝III 1個 +12.5、共通秘伝II 1個 +5、ノーブル星数合計に応じた加算（★1で+8.5、★18で+106、★36で+170など）。</p>
-      <p><strong>ランク目安（全体値）</strong>：660以上 王冠／614以上 ☆／490以上 ◎／374以上 ○／255以上 △。片親表示（112＋片側＋ボーナス）では330以上 王冠／307以上 ☆／245以上 ◎／187以上 ○／127.5以上 △。</p>
-      <p><strong>ザン</strong>：相性データ元に無いため、下限値による推定値を使っています（名前の横に「推定（下限値）」と表示）。汎用検索とロード側画面では、判定から外す／入れるを切り替えられます。</p>
+      <p>相性ランク目安: ♛ 王冠 660〜 / ☆ 614〜 / ◎ 490〜 / ○ 374〜 / △ 255〜</p>
+      <p>片側verのランク目安（表示値に固定値112込み。父母相性0・反対側も同値と仮定し、全体基準÷2）: ♛ 王冠 330〜 / ☆ 307〜 / ◎ 245〜 / ○ 187〜 / △ 127.5〜</p>
+      <p>相性データ基準日: 2026年12月14日（<a href="https://oginginlmftv2.github.io/lmf-tools/" target="_blank" rel="noreferrer">LMF 相性検索ツール</a>の結果と一致するよう照合済み）</p>
+      <p>実装全種の候補は、モンスター一覧（全373種、2026年12月22日確認）で副血統がレアモン／ノーブル／ロード種の組み合わせ104通りです（<a href="https://line-monster-farm-tetteikouryaku.com/monsters.html" target="_blank" rel="noreferrer">モンスター一覧</a>）。</p>
+      <p>ザンの相性は下限値による推定です。分かっている種族は「最低でもこの値」の下限値で計算しているため、実際の相性は表示より高い可能性があります。リストにない種族とザン同士は分からないので低めの20に置いています。向きも不明なため、両方向とも同じ値です。</p>
       <p><strong>データ保存</strong>：手持ちはこのブラウザのlocalStorageに保存されます。端末やブラウザを変えると引き継がれないため、JSON書き出しでバックアップしてください。</p>
-      <p><strong>出典・基準日</strong>：相性値は「LMF 相性検索ツール」（oginginlmftv2.github.io/lmf-tools）の公開データから取得（2026-12-22取得、33血統分）。実装全種は「LINEモンスターファーム徹底攻略」のモンスター一覧373種から副血統レア／ノーブル／ロードの組み合わせ104通りを抽出（2026-12-22取得）。非公式の個人用ツールです。</p>
     </div>
   </details>
 </footer>

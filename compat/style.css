@@ -397,3 +397,29 @@ body.picker-open{overflow:hidden}
 .species-cell:disabled{opacity:.38;cursor:default}
 .cell-note{font-size:7px;font-weight:700;color:var(--muted);line-height:1.15;text-align:center}
 .cell-note.is-current{color:var(--accent-strong)}
+
+/* Muse版に寄せた条件部・見出し・空状態 */
+.seg-main{display:block;font-size:14px;font-weight:700;line-height:1.25}
+.seg-note{display:block;font-size:11px;font-weight:600;line-height:1.25;margin-top:2px}
+.ranking-base-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 6px}
+.ranking-base-current{display:inline-flex;align-items:center;gap:6px;font-size:14px}
+.ranking-base-grid{margin-bottom:4px}
+.ranking-filter-block{margin:12px 0 2px}
+.ranking-filter-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.ranking-count{font-size:12px;color:var(--muted);font-weight:700;white-space:nowrap}
+.reading-body{font-size:12px;color:var(--muted);line-height:1.6}
+.reading-body p{margin:6px 0}
+.reading-body ul{margin:6px 0;padding-left:18px}
+.result-heading{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:16px;font-weight:700;margin:14px 0 6px}
+.heading-note{font-size:13px;font-weight:600;color:var(--muted)}
+.breakdown{margin:10px 0 0;font-size:11px;color:var(--muted)}
+.result-note{margin:12px 0 0;font-size:12px;line-height:1.6;color:var(--muted)}
+.ranking-desc{margin:0 0 8px}
+.empty-title{font-weight:700;color:var(--text);margin:0}
+.empty-body{font-size:13px;margin:6px 0 0}
+.btn.primary{background:var(--accent);border-color:transparent;color:var(--on-accent);font-weight:900}
+.empty-btn{margin-top:14px;padding:10px 20px}
+.card-tap-footer{display:block;margin-top:12px;border-top:1px solid var(--border);padding-top:10px;
+  font-size:14px;font-weight:900;color:var(--accent-strong)}
+.footer-body a{color:var(--accent-strong);font-weight:700}
+.compare-bar:empty{display:none}

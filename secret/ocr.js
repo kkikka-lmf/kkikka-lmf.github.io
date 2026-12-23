@@ -401,7 +401,8 @@
     var margin = top.length > 1 ? best.score - top[1].score : 1;
     var lowScore = best.score < 0.45 || (best.score < 0.62 && margin < 0.25);
     return {
-      name: name, category: category, stars: stars.rank || 1,
+      // 星が読めなければランクなし（null）。★1とはみなさない
+      name: name, category: category, stars: stars.rank || null,
       ocrRaw: String(ocrText || '').trim(), score: best.score,
       candidates: top,
       flags: {
