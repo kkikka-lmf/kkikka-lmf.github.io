@@ -42,6 +42,8 @@ function totalScore(child, f, ff, fm, m, mf, mm, bonus) {
    固定と色・種別条件は積集合。固定種族が条件外になった場合（一括絞り込み等）は
    その固定だけ無効化して条件の候補を使う（Muse版 effectiveSlotConditions と同じ）。 */
 function poolSpecies(slot, entries) {
+  // 秘伝記録から入れた固定枠（force）は、手持ち・実装全種に無くてもその種族で固定する
+  if (slot.force && slot.fixed >= 0) return [slot.fixed];
   if (!entries) return slot.fixed >= 0 ? [slot.fixed] : ALL_SPECIES.slice();
   const set = new Set();
   let fixedOk = false;
@@ -275,6 +277,8 @@ const ICON_FILE = { 'ガリ':'gali','ヒノトリ':'hinotori','メタルナー':
 const IMPL_ENTRIES = D.implemented.map(([sp, color, type]) => ({ sp, color, type }));
 const LS_HAND = 'lmfCompat.hand.v1';
 const LS_SETTINGS = 'lmfCompat.settings.v1';
+const LS_FROM_SECRET = 'lmfCompat.fromSecret.v1'; // 秘伝記録から相性検索への受け渡し
+const LS_SECRET = 'lmf-secret-web-v1'; // 秘伝記録側の保存キー（同一オリジン）
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function spName(i) { return esc(SP[i]) + (i === ZAN ? '<span class="est">推定（下限値）</span>' : ''); }
@@ -307,7 +311,7 @@ function trioHTML(unit, labels) {
 function spOption(i) { return SP[i] + (i === ZAN ? '（推定（下限値））' : ''); }
 function dot(colorIdx) { return `<span class="dot" style="background:${COLOR_HEX[colorIdx]}"></span>`; }
 
-function makeSlot() { return { colors: ALL_COLORS.slice(), types: ALL_TYPES.slice(), fixed: -1 }; }
+function makeSlot() { return { colors: ALL_COLORS.slice(), types: ALL_TYPES.slice(), fixed: -1, force: false }; }
 function makeSlots(n) { return Array.from({ length: n }, makeSlot); }
 
 const state = {
@@ -317,7 +321,7 @@ const state = {
   handColor: 0,
   sharedBonus: { s3: 0, s2: 0, noble: 0 },  // 相性検索・タイラント・汎用検索で共有
   lordBonus: { s3: 0, s2: 0, noble: 0 },    // ロード側だけ別
-  search: { child: SP_IDX['ピクシー'], mode: 'hand', slots: makeSlots(6) },
+  search: { child: SP_IDX['ピクシー'], mode: 'hand', slots: makeSlots(6), secretNote: '' },
   ranking: { base: SP_IDX['ピクシー'], dir: 'child', target: 'all', order: 'desc',
              colors: ALL_COLORS.slice(), types: ALL_TYPES.slice(), selected: -1, subMode: 'gp' },
   tyrant: { ver: 'both', side: 'f', species: [-1, -1, -1, -1, -1, -1] },
@@ -525,6 +529,88 @@ function setSegmented(id, attr, value) {
   for (const btn of $$(`#${id} button`)) btn.classList.toggle('is-active', btn.dataset[attr] === value);
 }
 
+
+/* ---- 秘伝記録との連動 ----
+   秘伝記録の個体（本人＋伝授元2体）の血統3つを父側3枠に固定し、
+   共通Ⅲ・共通Ⅱ・ノーブル合計（ロード記録はロード合計も星数に合算）を
+   ボーナス欄へ自動入力する。反対側3枠は条件をリセットして自由に絞り込める。 */
+function secretSummaryOf(rec) {
+  const bodies = [rec.hiden || [], ...((rec.sources || []).slice(0, 2).map(s => (s && s.hiden) || []))];
+  while (bodies.length < 3) bodies.push([]);
+  const seen = {};
+  bodies.slice(0, 3).forEach((hiden, bi) => {
+    const names = {};
+    for (const s of hiden) if (s && s.category === '大会' && s.name) names[s.name] = 1;
+    for (const name of Object.keys(names)) (seen[name] = seen[name] || {})[bi] = 1;
+  });
+  let common3 = 0, common2 = 0;
+  for (const name of Object.keys(seen)) {
+    const c = Object.keys(seen[name]).length;
+    if (c >= 3) common3++; else if (c === 2) common2++;
+  }
+  let nobleStars = 0, lordStars = 0;
+  for (const hiden of bodies) for (const s of hiden) {
+    if (!s) continue;
+    if (s.category === 'ノーブル') nobleStars += Number(s.stars) || 0;
+    if (s.category === 'ロード') lordStars += Number(s.stars) || 0;
+  }
+  return { common3, common2, nobleStars, lordStars };
+}
+function secretPayloadOf(rec, isLord) {
+  const sum = secretSummaryOf(rec);
+  const src = (rec.sources || []).slice(0, 2);
+  return {
+    name: String(rec.name || '（名前なし）'),
+    totalPower: rec.totalPower || null,
+    isLord: !!isLord,
+    species: [rec.species || '', (src[0] && src[0].species) || '', (src[1] && src[1].species) || ''],
+    common3: sum.common3, common2: sum.common2,
+    nobleStars: sum.nobleStars, lordStars: sum.lordStars,
+  };
+}
+function loadSecretRecords() {
+  try {
+    const data = JSON.parse(localStorage.getItem(LS_SECRET) || '{}');
+    const out = [];
+    for (const rec of (data.individuals || [])) if (rec) out.push(secretPayloadOf(rec, false));
+    for (const rec of (data.lords || [])) if (rec) out.push(secretPayloadOf(rec, true));
+    return out;
+  } catch (e) { return []; }
+}
+function applySecretPayload(p) {
+  if (!p || !Array.isArray(p.species)) return false;
+  const slots = state.search.slots;
+  for (let i = 0; i < 3; i++) {
+    const idx = SP_IDX[p.species[i]];
+    slots[i] = makeSlot();
+    if (idx != null) { slots[i].fixed = idx; slots[i].force = true; }
+  }
+  for (let i = 3; i < 6; i++) slots[i] = makeSlot();
+  state.sharedBonus = {
+    s3: Math.max(0, Math.min(20, Number(p.common3) || 0)),
+    s2: Math.max(0, Math.min(20, Number(p.common2) || 0)),
+    noble: Math.max(0, Math.min(36, (Number(p.nobleStars) || 0) + (Number(p.lordStars) || 0))),
+  };
+  const bits = [`共通Ⅲ${state.sharedBonus.s3}`, `共通Ⅱ${state.sharedBonus.s2}`,
+    `ノーブル★${Number(p.nobleStars) || 0}`];
+  if (p.lordStars) bits.push(`ロード★${Number(p.lordStars) || 0}`);
+  const missing = [1, 2].filter(i => SP_IDX[p.species[i]] == null)
+    .map(i => SEARCH_LABELS[i] + 'は種族未記録のため空欄');
+  state.search.secretNote = `${p.name}${p.totalPower ? ' ' + Number(p.totalPower).toLocaleString('ja-JP') : ''}から: ${bits.join('・')}`
+    + (missing.length ? `（${missing.join('、')}）` : '');
+  const fold = $('#search-slots-fold');
+  if (fold) fold.open = true;
+  return true;
+}
+function consumeSecretHandoff() {
+  try {
+    const raw = localStorage.getItem(LS_FROM_SECRET);
+    if (!raw) return;
+    localStorage.removeItem(LS_FROM_SECRET);
+    applySecretPayload(JSON.parse(raw));
+  } catch (e) { /* 壊れた受け渡しは無視 */ }
+}
+
 /* ---- 相性検索 ---- */
 function entriesForMode(mode) {
   return mode === 'hand' ? state.hand : mode === 'impl' ? IMPL_ENTRIES : null;
@@ -543,6 +629,11 @@ function renderSearch() {
     [3, 4, 5].map(i => slotHTML('search-slot-' + i, s.slots[i], SEARCH_LABELS[i], showFilters)).join(''),
     '父親側', '母親側');
   $('#search-slots-note').textContent = slotsNote(s.slots, showFilters);
+  const secretNoteEl = $('#search-secret-note');
+  if (secretNoteEl) {
+    secretNoteEl.hidden = !s.secretNote;
+    secretNoteEl.textContent = s.secretNote;
+  }
 
   const bonus = bonusValue(state.sharedBonus);
   const pools = s.slots.map(slot => poolSpecies(slot, entriesForMode(s.mode)));
@@ -1146,6 +1237,7 @@ let pickerCallback = null;
 let slotSheet = null; // {scope, label} 枠シート表示中のみ
 let tyrantSheet = null; // {idx, label}
 let filterSheet = null; // {scope} 一括絞り込み／相性順位の絞り込みシート表示中のみ（scope='ranking'は順位用）
+let secretSheet = null; // 秘伝記録から選ぶシート表示中は候補payload配列
 function speciesGridHTML(current, enabledSet, disabledNote) {
   return DISPLAY_ORDER.map(i => {
     const disabled = enabledSet && !enabledSet.has(i);
@@ -1164,6 +1256,7 @@ function openSpeciesPicker(title, current, allowNone, callback) {
   slotSheet = null;
   tyrantSheet = null;
   filterSheet = null;
+  secretSheet = null;
   $('#picker-title').textContent = title;
   $('#picker-filters').innerHTML = '';
   $('#picker-reset').hidden = true;
@@ -1211,6 +1304,7 @@ function openSlotSheet(scope, label) {
   pickerCallback = null;
   tyrantSheet = null;
   filterSheet = null;
+  secretSheet = null;
   slotSheet = { scope, label };
   renderSlotSheet();
   showPicker();
@@ -1220,6 +1314,7 @@ function openTyrantSheet(idx, label) {
   pickerCallback = null;
   slotSheet = null;
   filterSheet = null;
+  secretSheet = null;
   tyrantSheet = { idx, label };
   $('#picker-title').textContent = `${label}の種族を選ぶ`;
   $('#picker-filters').innerHTML = '<div class="chip-label">種族を選ぶ</div>';
@@ -1266,8 +1361,40 @@ function openFilterSheet(scope) {
   pickerCallback = null;
   slotSheet = null;
   tyrantSheet = null;
+  secretSheet = null;
   filterSheet = { scope };
   renderFilterSheet();
+  showPicker();
+  $('#picker-grid').hidden = true;
+  $('.picker-sheet').scrollTop = 0;
+}
+
+/* 秘伝記録から選ぶシート: 個体（ロード記録含む）一覧。選ぶと片側3枠＋ボーナスが入る。 */
+function openSecretSheet() {
+  pickerCallback = null;
+  slotSheet = null;
+  tyrantSheet = null;
+  filterSheet = null;
+  secretSheet = loadSecretRecords();
+  $('#picker-title').textContent = '秘伝記録から選ぶ';
+  $('#picker-none').hidden = true;
+  $('#picker-reset').hidden = true;
+  if (!secretSheet.length) {
+    $('#picker-filters').innerHTML = '<p class="hint sheet-note">秘伝記録にまだ個体がありません。先に秘伝記録で登録してください。</p>'
+      + '<a class="btn small secret-go-link" href="../secret/">秘伝記録を開く</a>';
+  } else {
+    $('#picker-filters').innerHTML = '<p class="hint sheet-note">選ぶと、その個体の血統3つ（本人・伝授元2体）が父側3枠に固定され、共通秘伝と星数がボーナスに入ります。</p>'
+      + '<div class="secret-pick-list">' + secretSheet.map((p, i) => {
+        const sp = p.species.map(name => SP_IDX[name] != null ? spWithIcon(SP_IDX[name], 24) : '<span class="sp-name">？</span>').join('<span class="secret-pick-x">×</span>');
+        const stars = `共通Ⅲ${p.common3}・共通Ⅱ${p.common2}・ノーブル★${p.nobleStars}` + (p.lordStars ? `・ロード★${p.lordStars}` : '');
+        return `<button type="button" class="secret-pick-row" data-action="pick-secret" data-index="${i}">
+          <span class="secret-pick-main"><span class="secret-pick-name">${esc(p.name)}${p.totalPower ? `<span class="secret-pick-power">${Number(p.totalPower).toLocaleString('ja-JP')}</span>` : ''}${p.isLord ? '<span class="est">ロード</span>' : ''}</span>
+          <span class="secret-pick-sp">${sp}</span></span>
+          <span class="secret-pick-sub">${stars}</span></button>`;
+      }).join('') + '</div>';
+  }
+  $('#picker-grid').innerHTML = '';
+  $('#picker-grid').hidden = true;
   showPicker();
   $('#picker-grid').hidden = true;
   $('.picker-sheet').scrollTop = 0;
@@ -1279,6 +1406,7 @@ function closeSpeciesPicker() {
   slotSheet = null;
   tyrantSheet = null;
   filterSheet = null;
+  secretSheet = null;
 }
 function renderActive() {
   renderBonus();
@@ -1347,6 +1475,15 @@ document.addEventListener('click', ev => {
     state.ranking.colors = ALL_COLORS.slice();
     state.ranking.types = ALL_TYPES.slice();
     renderRanking();
+  } else if (action === 'open-secret') {
+    openSecretSheet();
+  } else if (action === 'pick-secret') {
+    const p = secretSheet && secretSheet[+el.dataset.index];
+    closeSpeciesPicker();
+    if (p && applySecretPayload(p)) {
+      renderActive();
+      window.scrollTo(0, 0);
+    }
   } else if (action === 'open-slot') {
     openSlotSheet(el.dataset.scope, el.dataset.label);
   } else if (action === 'open-bulk') {
@@ -1356,7 +1493,9 @@ document.addEventListener('click', ev => {
   } else if (action === 'pick-species') {
     const sp = +el.dataset.sp;
     if (slotSheet) {
-      slotsForScope(slotSheet.scope)[0].fixed = sp;
+      const pickedSlot = slotsForScope(slotSheet.scope)[0];
+      pickedSlot.fixed = sp;
+      pickedSlot.force = false; // 手で選び直したら通常の固定に戻す
       closeSpeciesPicker();
       renderActive();
     } else if (tyrantSheet) {
@@ -1388,6 +1527,7 @@ document.addEventListener('click', ev => {
     } else if (slotSheet) {
       const slot = slotsForScope(slotSheet.scope)[0];
       slot.fixed = -1;
+      slot.force = false;
       slot.colors = ALL_COLORS.slice();
       slot.types = ALL_TYPES.slice();
       closeSpeciesPicker();
@@ -1426,6 +1566,7 @@ document.addEventListener('click', ev => {
   } else if (action === 'clear-slot') {
     const slot = slotsForScope(el.dataset.scope)[0];
     slot.fixed = -1;
+    slot.force = false;
     slot.colors = ALL_COLORS.slice();
     slot.types = ALL_TYPES.slice();
     renderActive();
@@ -1542,6 +1683,7 @@ document.addEventListener('change', ev => {
 function clearSlotConditions(slots) {
   for (const slot of slots) {
     slot.fixed = -1;
+    slot.force = false;
     slot.colors = ALL_COLORS.slice();
     slot.types = ALL_TYPES.slice();
   }
@@ -1598,6 +1740,7 @@ $('#hand-clear').addEventListener('click', () => {
 /* ---- 初期化 ---- */
 loadHand();
 loadSettings();
+consumeSecretHandoff();
 updateHandTabCount();
 renderBonus();
 renderZan();

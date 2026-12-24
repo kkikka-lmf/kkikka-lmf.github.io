@@ -4,6 +4,7 @@
   'use strict';
   var DATA = global.SecretData;
   var STORAGE_KEY = 'lmf-secret-web-v1';
+  var COMPAT_HANDOFF_KEY = 'lmfCompat.fromSecret.v1'; // 相性検索への受け渡し
 
   // ---------- 純粋ロジック(テスト可能) ----------
   function uid() {
@@ -571,6 +572,36 @@
     return actions;
   }
 
+  // 相性検索へ: 血統3つ（本人・伝授元2体）と共通/星数を渡して compat/ へ飛ぶ
+  function goCompat(record, isLord) {
+    var sum = summaryOf(record);
+    var src = (record.sources || []).slice(0, 2);
+    var payload = {
+      name: record.name || '（名前なし）',
+      totalPower: record.totalPower || null,
+      isLord: !!isLord,
+      species: [record.species || '', (src[0] && src[0].species) || '', (src[1] && src[1].species) || ''],
+      common3: sum.common3, common2: sum.common2,
+      nobleStars: sum.nobleStars, lordStars: sum.lordStars
+    };
+    try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
+    location.href = '../compat/';
+  }
+  function compatButton(record, isLord, cls) {
+    var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
+    b.type = 'button';
+    b.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      goCompat(record, isLord);
+    });
+    return b;
+  }
+  function compatRow(record, isLord) {
+    var row = el('div', 'compat-link-row');
+    row.appendChild(compatButton(record, isLord));
+    return row;
+  }
+
   // ---------- 個体一覧 ----------
   function renderIndividuals() {
     var list = document.getElementById('list-individuals');
@@ -630,6 +661,7 @@
     sumBox.classList.add('tappable');
     sumBox.addEventListener('click', toggleOpen);
     card.appendChild(sumBox);
+    if (!open && mode !== 'detail') card.appendChild(compatRow(ind, false));
 
     if (mode === 'detail' || open) {
       var panel = el('div', 'cream-panel');
@@ -668,6 +700,9 @@
             if (saveState()) renderIndividuals();
           }));
       }
+      var compatBottom = el('div', 'compat-link-row compat-link-bottom');
+      compatBottom.appendChild(compatButton(ind, false));
+      panel.appendChild(compatBottom);
       if (panel.childNodes.length) card.appendChild(panel);
     }
     return card;
@@ -792,6 +827,7 @@
         box.appendChild(wrap);
         card.appendChild(box);
       }
+      card.appendChild(compatRow(lord, true));
       return card;
     }
 
@@ -860,6 +896,9 @@
         state.lords = state.lords.filter(function (x) { return x.id !== lord.id; });
         if (saveState()) renderLords();
       }));
+    var lordCompatBottom = el('div', 'compat-link-row compat-link-bottom');
+    lordCompatBottom.appendChild(compatButton(lord, true));
+    panel.appendChild(lordCompatBottom);
     card.appendChild(panel);
     return card;
   }
