@@ -747,7 +747,10 @@
     return 'rank2';
   }
   function lordCard(lord) {
+    // 表示切り替えは通常タブと共通（要約/標準/詳細、最後の選択を引き継ぐ）
+    var mode = state.settings.viewMode;
     var open = !!ui.lordOpenIds[lord.id];
+    var expanded = open || mode === 'detail';
     var view = ui.lordViewIds[lord.id] || (allSecrets(lord).length ? 'secrets' : 'abilities');
     var sum = summaryOf(lord);
     var hasSecrets = allSecrets(lord).length > 0;
@@ -789,9 +792,10 @@
       return !!(q && foldSearch(sec.name).indexOf(q) >= 0);
     }
 
-    if (!open) {
+    if (!expanded) {
       if (hasSecrets) {
-        var sumBox = summaryBox(sum, true, true);
+        // 要約は数値と保持能力の種類数だけ、標準はノラモン/ボスモンのカードも出す
+        var sumBox = summaryBox(sum, mode === 'standard', true);
         sumBox.classList.add('tappable');
         sumBox.addEventListener('click', toggleLordOpen);
         if (lord.abilities.length) {
@@ -808,7 +812,7 @@
                 'ability-chip ability-chip-' + abilityKindClass(a) + ' hit', a));
             });
             abRow.appendChild(hitWrap);
-          } else {
+          } else if (mode === 'standard') {
             abRow.appendChild(el('span', 'summary-abilities-hint', 'タップで秘伝・能力を開く'));
           }
           sumBox.appendChild(abRow);
@@ -817,6 +821,15 @@
       } else if (lord.abilities.length) {
         var box = el('div', 'summary-box tappable');
         box.addEventListener('click', toggleLordOpen);
+        if (mode === 'summary') {
+          var abOnly = el('div', 'summary-abilities');
+          abOnly.appendChild(el('span', 'summary-abilities-label',
+            '保持能力 ' + lord.abilities.length + '種'));
+          box.appendChild(abOnly);
+          card.appendChild(box);
+          card.appendChild(compatRow(lord, true));
+          return card;
+        }
         var wrap = el('div', 'ability-chips');
         lord.abilities.slice(0, 8).forEach(function (a) {
           wrap.appendChild(el('span', 'ability-chip' + (abilityHit(a) ? ' hit' : ''), a));
@@ -881,8 +894,9 @@
         if (src.hiden.length) panel.appendChild(secretGrid(src.hiden, secretHitLord));
       });
     }
-    if (lord.memo) panel.appendChild(el('div', 'memo', lord.memo));
-    panel.appendChild(cardActions(
+    // 詳細表示では伝授元まで出すが、メモと編集・複製・削除は開いたときだけ（通常タブと同じ）
+    if (open && lord.memo) panel.appendChild(el('div', 'memo', lord.memo));
+    if (open) panel.appendChild(cardActions(
       function () { openLordForm(lord); },
       function () {
         var copy = normalizeLord(clone(lord));
@@ -2439,7 +2453,7 @@
     document.getElementById('btn-add-lord').hidden = tab !== 'lords';
   }
   function renderViewMode() {
-    document.querySelectorAll('#view-mode button').forEach(function (b) {
+    document.querySelectorAll('.view-mode-segmented button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mode') === state.settings.viewMode);
     });
   }
@@ -2454,12 +2468,13 @@
 
     document.getElementById('tab-individuals').addEventListener('click', function () { switchTab('individuals'); });
     document.getElementById('tab-lords').addEventListener('click', function () { switchTab('lords'); });
-    document.querySelectorAll('#view-mode button').forEach(function (b) {
+    document.querySelectorAll('.view-mode-segmented button').forEach(function (b) {
       b.addEventListener('click', function () {
         state.settings.viewMode = b.getAttribute('data-mode');
         saveState();
         renderViewMode();
         renderIndividuals();
+        renderLords();
       });
     });
     document.getElementById('btn-ocr-individual').addEventListener('click', function () { openOcrModal('individual'); });
