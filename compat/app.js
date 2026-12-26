@@ -136,10 +136,6 @@ function rankingRows(base, dir, selected, view, pool, order) {
   return rows;
 }
 
-function judgedChildren(selected, zanExclude) {
-  const nonZan = selected.filter(c => c !== ZAN);
-  return (zanExclude && nonZan.length) ? nonZan : selected.slice();
-}
 function metricsOf(values) {
   let min = Infinity, sum = 0;
   for (const v of values) { if (v < min) min = v; sum += v; }
@@ -265,7 +261,7 @@ function applyFilterTap(current, value, allValues) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { D, SP, SP_IDX, ZAN, compat, fmt, bonusValue, rankSymbol,
     gpContribution, sideScore, totalScore, poolSpecies, searchCombinations,
-    judgedChildren, generalSingle, generalBoth, lordSearch, applyFilterTap, rankingRows, DISPLAY_ORDER };
+    generalSingle, generalBoth, lordSearch, applyFilterTap, rankingRows, DISPLAY_ORDER };
 }
 
 /* ================= UI ================= */
@@ -281,7 +277,7 @@ const LS_FROM_SECRET = 'lmfCompat.fromSecret.v1'; // 秘伝記録から相性検
 const LS_SECRET = 'lmf-secret-web-v1'; // 秘伝記録側の保存キー（同一オリジン）
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
-function spName(i) { return esc(SP[i]) + (i === ZAN ? '<span class="est">推定（下限値）</span>' : ''); }
+function spName(i) { return esc(SP[i]); }
 function iconHTML(i, size) {
   return `<img class="sp-icon icon-${size}" src="icons/${ICON_FILE[SP[i]]}.jpg" alt="${esc(SP[i])}" loading="lazy">`;
 }
@@ -308,7 +304,7 @@ function trioHTML(unit, labels) {
     `<div class="trio-cell${isParent ? ' is-parent' : ''}"><span class="trio-label">${label}</span>${iconHTML(sp, 40)}<span class="trio-name">${spName(sp)}</span></div>`
   ).join('') + '</div>';
 }
-function spOption(i) { return SP[i] + (i === ZAN ? '（推定（下限値））' : ''); }
+function spOption(i) { return SP[i]; }
 function dot(colorIdx) { return `<span class="dot" style="background:${COLOR_HEX[colorIdx]}"></span>`; }
 
 function makeSlot() { return { colors: ALL_COLORS.slice(), types: ALL_TYPES.slice(), fixed: -1, force: false }; }
@@ -329,7 +325,6 @@ const state = {
              slotsA: makeSlots(3), slotsB: makeSlots(3), lordFixed: null, lastResults: [],
              cacheKey: '', cacheResults: [], lordCacheKey: '', lordCacheResults: [],
              scrollBeforeLord: 0 },
-  zanExclude: true,
 };
 const SEARCH_LABELS = ['父', '父祖父', '父祖母', '母', '母祖父', '母祖母'];
 const SIDE_LABELS_SINGLE = ['親', '祖父', '祖母'];
@@ -499,16 +494,6 @@ function renderBonus() {
   $('#lord-bonus-note').textContent = lt ? `ボーナス+${fmt(lt)}` : '';
   $('#lord-bonus-hint').textContent = `汎用検索のボーナス +${fmt(total)} と合わせて全体値に加算します。`;
 }
-function zanHTML() {
-  return `<div class="segmented seg-ring zan-seg">
-    <button type="button" class="${state.zanExclude ? 'is-active' : ''}" data-action="zan" data-value="exclude">判定から外す</button>
-    <button type="button" class="${!state.zanExclude ? 'is-active' : ''}" data-action="zan" data-value="include">判定に入れる</button>
-    </div><p class="hint">外している間もザンの相性値は表示しますが、最低値・平均・順位・王冠到達数・不足分はザン以外で判定します。ザンだけ選んだ場合はザンの値で判定します。</p>`;
-}
-function renderZan() {
-  for (const el of $$('[data-zan-ui]')) el.innerHTML = zanHTML();
-  for (const el of $$('[data-zan-note]')) el.textContent = state.zanExclude ? '判定から外す' : '判定に入れる';
-}
 function symbolHTML(v, half) {
   const s = rankSymbol(v, half);
   return `<span class="symbol${s === '王冠' ? ' crown' : ''}">${s === '王冠' ? '♛ 王冠' : s}</span>`;
@@ -662,7 +647,6 @@ function renderSearch() {
 
   const modeLabel = s.mode === 'hand' ? '手持ち' : s.mode === 'impl' ? '実装全種' : '全血統';
   const heading = `<h2 class="result-heading">${iconHTML(s.child, 32)}<span>「${esc(SP[s.child])}」の${modeLabel}検索結果（上位${results.length}組）</span>`
-    + (s.child === ZAN ? '<span class="est">推定（下限値）</span>' : '')
     + (bonus ? `<span class="heading-note">ボーナス+${fmt(bonus)}込み</span>` : '') + '</h2>';
 
   if (!results.length) {
@@ -755,13 +739,12 @@ function renderRanking() {
     : '';
   $('#ranking-base-label').textContent = `基準にする種族${roleSuffix}`;
   $('#ranking-base-current').innerHTML =
-    `${iconHTML(r.base, 28)}<span class="sp-name">${esc(SP[r.base])}</span>`
-    + (r.base === ZAN ? '<span class="est">推定（下限値）</span>' : '');
+    `${iconHTML(r.base, 28)}<span class="sp-name">${esc(SP[r.base])}</span>`;
   $('#ranking-base-grid').innerHTML = DISPLAY_ORDER.map(i => `
     <button type="button" class="species-cell${i === r.base ? ' is-on' : ''}"
       data-action="ranking-base" data-sp="${i}" aria-pressed="${i === r.base}"
-      aria-label="基準種族 ${esc(SP[i])}${i === ZAN ? '（推定・下限値）' : ''}">
-      ${iconHTML(i, 32)}<span class="cell-name">${esc(SP[i])}</span>${i === ZAN ? '<span class="est">推定（下限値）</span>' : ''}
+      aria-label="基準種族 ${esc(SP[i])}">
+      ${iconHTML(i, 32)}<span class="cell-name">${esc(SP[i])}</span>
     </button>`).join('');
   for (const el of $$('[data-dir-note]')) {
     el.textContent = el.dataset.dirNote === 'child'
@@ -797,7 +780,7 @@ function renderRanking() {
       ? '種族をタップすると、その種族が親として選択状態になり、このランキングの右にその祖父母候補ランキングが表示されます。上の切り替えで「祖父母→親」にすると、その種族を祖父母にした親候補ランキングになります。'
       : `種族をタップすると、その種族が育成モンスターとして選択状態になり、このランキングの右に親「${esc(SP[r.base])}」の祖父母候補ランキングが表示されます。上の切り替えで「祖父母→親」にすると、基準種族を祖父母にした親候補ランキングになります。`;
     headHTML = `<h2 class="result-heading">${iconHTML(r.base, 32)}<span>「${esc(SP[r.base])}」と相性がいい${r.target === 'all' ? '全種族' : '手持ち'}（${candLabel}）</span>`
-      + (r.base === ZAN ? '<span class="est">推定（下限値）</span>' : '') + '</h2>'
+      + '</h2>'
       + `<p class="result-note ranking-desc">${filterText}${tapText}</p>`;
   }
   if (!pool.length) {
@@ -806,12 +789,11 @@ function renderRanking() {
     return;
   }
   $('#ranking-results').innerHTML = headHTML + '<div class="rank-list">' + rows.map(row => {
-    const badge = row.sp === ZAN ? '推定（下限値）'
-      : split && row.sp === r.selected ? '選択中'
+    const badge = split && row.sp === r.selected ? '選択中'
       : row.sp === r.base ? '同種族' : '';
     const nameHTML = split
       ? `<span class="sp">${esc(SP[row.sp])}</span><span class="rank-badge-line">${badge ? `<span class="rank-mini-badge">${badge}</span>` : ''}</span>`
-      : `<span class="sp">${spName(row.sp)}${badge && row.sp !== ZAN ? `<span class="rank-mini-badge">${badge}</span>` : ''}</span>`;
+      : `<span class="sp">${spName(row.sp)}${badge ? `<span class="rank-mini-badge">${badge}</span>` : ''}</span>`;
     return `
     <button type="button" class="rank-row${row.sp === r.selected ? ' is-selected' : ''}" data-action="rank-select" data-sp="${row.sp}">
       ${rankBadgeHTML(row.rank - 1, false, r.order === 'desc')}${iconHTML(row.sp, 44)}
@@ -856,8 +838,7 @@ function renderRankingSub(pool) {
       <div class="rank-col-sub">${subUnit}が${orderLabel}・${scopeLabel}</div></div>`
     + (!pool.length ? rankingEmptyHTML()
       : `<div class="rank-list">${rows.map(row => {
-      const badge = row.sp === ZAN ? '推定（下限値）'
-        : row.sp === otherSp ? `${otherLabel}と同じ`
+      const badge = row.sp === otherSp ? `${otherLabel}と同じ`
         : row.sp === childSp ? '育成と同じ' : '';
       return `
       <div class="rank-row">${rankBadgeHTML(row.rank - 1, false, r.order === 'desc')}${iconHTML(row.sp, 44)}
@@ -986,7 +967,6 @@ function renderGeneral() {
   renderGeneralPicker();
   setSegmented('general-ver', 'ver', g.ver);
   setSegmented('general-judge', 'judge', g.judge);
-  renderZan();
   const activeSlots = g.ver === 'single' ? g.slotsA : [...g.slotsA, ...g.slotsB];
   $('#general-bulk').innerHTML = bulkHTML('general-bulk', activeSlots);
   let slotsHtml = '';
@@ -1039,7 +1019,7 @@ function renderGeneral() {
     g.lastResults = [];
     return;
   }
-  const judged = judgedChildren(selected, state.zanExclude);
+  const judged = selected.slice();
   // カード上部: 主指標は判定に合わせて最低値／平均を入れ替える（Muse版と同じ）。
   // 片親3枠では主・副ともランク記号付き、両親6枠では記号なし。
   const cardTop = (r, i, half) => {
@@ -1104,10 +1084,9 @@ function renderLord() {
   const g = state.general;
   const fixed = g.lordFixed;
   if (!fixed) return;
-  renderZan();
   renderBonus();
   const selected = fixed.children;
-  const judged = judgedChildren(selected, state.zanExclude);
+  const judged = selected.slice();
   $('#lord-fixed').innerHTML =
     '<div class="note-title">ノーブル側（固定）</div>' + trioHTML(fixed, SIDE_LABELS_SINGLE) +
     `<div class="lord-children"><span class="card-sub">子血統：</span>${selected.map(c => spWithIcon(c, 24)).join('')}</div>`;
@@ -1575,9 +1554,6 @@ document.addEventListener('click', ev => {
     const max = el.dataset.key === 'noble' ? 36 : 20;
     b[el.dataset.key] = Math.max(0, Math.min(max, b[el.dataset.key] + (+el.dataset.delta)));
     renderActive();
-  } else if (action === 'zan') {
-    state.zanExclude = el.dataset.value === 'exclude';
-    renderActive();
   } else if (action === 'rank-select') {
     const sp = +el.dataset.sp;
     if (state.ranking.selected === sp) {
@@ -1743,6 +1719,5 @@ loadSettings();
 consumeSecretHandoff();
 updateHandTabCount();
 renderBonus();
-renderZan();
 renderSearch();
 }

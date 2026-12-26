@@ -139,10 +139,6 @@
         <button type="button" data-judge="min">最低値優先</button>
         <button type="button" data-judge="avg">平均優先</button>
       </div>
-      <details class="fold" id="general-zan-fold">
-        <summary class="zan-summary"><span>ザン（推定）の扱い：</span><span class="zan-note" data-zan-note></span></summary>
-        <div data-zan-ui></div>
-      </details>
       <details class="fold">
         <summary><span>共通秘伝・加算値（任意）</span><span class="bonus-note" data-bonus-note></span></summary>
         <div data-bonus-ui></div>
@@ -153,10 +149,6 @@
       <button type="button" class="btn small" id="lord-back">← 組み合わせランキングに戻る</button>
       <div class="section-title">ロード側で王冠を狙う</div>
       <p class="hint">選んだ組み合わせをノーブル側に固定して、ロード側で王冠660に届く組み合わせを探します。</p>
-      <details class="fold" id="lord-zan-fold">
-        <summary class="zan-summary"><span>ザン（推定）の扱い：</span><span class="zan-note" data-zan-note></span></summary>
-        <div data-zan-ui></div>
-      </details>
       <div id="lord-fixed" class="note-box"></div>
       <details class="fold" open>
         <summary><span>ロード側の絞り込み</span><span class="summary-note" id="lord-slots-note"></span></summary>
@@ -198,13 +190,13 @@
 
 <footer>
   <details class="fold">
-    <summary>ランク目安・データ出典・ザンの推定について</summary>
+    <summary>ランク目安・データ出典について</summary>
     <div class="footer-body">
       <p>相性ランク目安: ♛ 王冠 660〜 / ☆ 614〜 / ◎ 490〜 / ○ 374〜 / △ 255〜</p>
       <p>片側verのランク目安（表示値に固定値112込み。父母相性0・反対側も同値と仮定し、全体基準÷2）: ♛ 王冠 330〜 / ☆ 307〜 / ◎ 245〜 / ○ 187〜 / △ 127.5〜</p>
       <p>相性データ基準日: 2026年12月14日（<a href="https://oginginlmftv2.github.io/lmf-tools/" target="_blank" rel="noreferrer">LMF 相性検索ツール</a>の結果と一致するよう照合済み）</p>
       <p>実装全種の候補は、モンスター一覧（全373種、2026年12月22日確認）で副血統がレアモン／ノーブル／ロード種の組み合わせ104通りです（<a href="https://line-monster-farm-tetteikouryaku.com/monsters.html" target="_blank" rel="noreferrer">モンスター一覧</a>）。</p>
-      <p>ザンの相性は下限値による推定です。分かっている種族は「最低でもこの値」の下限値で計算しているため、実際の相性は表示より高い可能性があります。リストにない種族とザン同士は分からないので低めの20に置いています。向きも不明なため、両方向とも同じ値です。</p>
+      <p>ザンの相性は、<a href="https://aknkakykhk-maker.github.io/atsutool/" target="_blank" rel="noreferrer">あつ～る</a>の早引き相性表の値です（2026年12月27日確認）。向きによって値が変わります。</p>
       <p><strong>データ保存</strong>：手持ちはこのブラウザのlocalStorageに保存されます。端末やブラウザを変えると引き継がれないため、JSON書き出しでバックアップしてください。</p>
     </div>
   </details>
