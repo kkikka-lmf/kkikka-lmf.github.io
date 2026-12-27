@@ -41,16 +41,18 @@
 <script>
 (function () {
   var img = document.getElementById('top-img');
-  var swapped = false, loaded = false;
+  var srcs = ['top.webp', 'top2.webp', 'top3.webp'];
+  var idx = 0, loaded = [true, false, false];
   img.addEventListener('click', function () {
-    if (!swapped && !loaded) {
+    var next = (idx + 1) % srcs.length;
+    if (!loaded[next]) {
       var pre = new Image();
-      pre.onload = function () { loaded = true; swapped = true; img.src = 'top2.webp'; };
-      pre.src = 'top2.webp';
+      pre.onload = function () { loaded[next] = true; idx = next; img.src = srcs[idx]; };
+      pre.src = srcs[next];
       return;
     }
-    swapped = !swapped;
-    img.src = swapped ? 'top2.webp' : 'top.webp';
+    idx = next;
+    img.src = srcs[idx];
   });
 })();
 </script>
