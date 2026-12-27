@@ -594,9 +594,9 @@
     if (f.search && foldSearch(sec.name).indexOf(foldSearch(f.search.trim())) >= 0) return true;
     return false;
   }
-  function summaryBox(sum, showCards, lordMode) {
+  function summaryBox(sum, showCards, lordMode, inlineCompatBtn) {
     var box = el('div', 'summary-box');
-    var nums = el('div', 'summary-nums');
+    var nums = el('div', 'summary-nums' + (inlineCompatBtn ? ' has-compat' : ''));
     nums.innerHTML =
       '<span><span class="lbl">共通Ⅲ</span> <b>' + sum.common3 + '</b></span>' +
       '<span class="sep">・</span>' +
@@ -604,6 +604,8 @@
       '<span class="sep">・</span>' +
       '<span><span class="lbl">' + (lordMode ? 'ロード' : 'ノーブル') + '</span> <b>★' +
       (lordMode ? sum.lordStars : sum.nobleStars) + '</b></span>';
+    // 要約表示では「相性検索へ」を数値の行の右端に入れ、行を増やさない
+    if (inlineCompatBtn) nums.appendChild(inlineCompatBtn);
     box.appendChild(nums);
     if (showCards && sum.bodyCards.length) {
       var wrap = el('div', 'summary-cards');
@@ -711,11 +713,12 @@
     };
     head.addEventListener('click', toggleOpen);
     card.appendChild(head);
-    var sumBox = summaryBox(sum, !open && mode === 'standard');
+    var sumBox = summaryBox(sum, !open && mode === 'standard', false,
+      (!open && mode === 'summary') ? compatButton(ind, false, 'compat-inline') : null);
     sumBox.classList.add('tappable');
     sumBox.addEventListener('click', toggleOpen);
     card.appendChild(sumBox);
-    if (!open && mode !== 'detail') card.appendChild(compatRow(ind, false));
+    if (!open && mode === 'standard') card.appendChild(compatRow(ind, false));
 
     if (mode === 'detail' || open) {
       var panel = el('div', 'cream-panel');
@@ -849,7 +852,8 @@
     if (!expanded) {
       if (hasSecrets) {
         // 要約は数値と保持能力の種類数だけ、標準はノラモン/ボスモンのカードも出す
-        var sumBox = summaryBox(sum, mode === 'standard', true);
+        var sumBox = summaryBox(sum, mode === 'standard', true,
+          mode === 'summary' ? compatButton(lord, true, 'compat-inline') : null);
         sumBox.classList.add('tappable');
         sumBox.addEventListener('click', toggleLordOpen);
         if (lord.abilities.length) {
@@ -876,12 +880,12 @@
         var box = el('div', 'summary-box tappable');
         box.addEventListener('click', toggleLordOpen);
         if (mode === 'summary') {
-          var abOnly = el('div', 'summary-abilities');
+          var abOnly = el('div', 'summary-abilities summary-abilities-only');
           abOnly.appendChild(el('span', 'summary-abilities-label',
             '保持能力 ' + lord.abilities.length + '種'));
+          abOnly.appendChild(compatButton(lord, true, 'compat-inline'));
           box.appendChild(abOnly);
           card.appendChild(box);
-          card.appendChild(compatRow(lord, true));
           return card;
         }
         var wrap = el('div', 'ability-chips');
@@ -894,7 +898,8 @@
         box.appendChild(wrap);
         card.appendChild(box);
       }
-      card.appendChild(compatRow(lord, true));
+      // 要約で秘伝がある場合は要約の行の右端に入っているので、別の行は出さない
+      if (!(mode === 'summary' && hasSecrets)) card.appendChild(compatRow(lord, true));
       return card;
     }
 
