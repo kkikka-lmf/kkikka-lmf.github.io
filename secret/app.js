@@ -330,20 +330,33 @@
       updatedAt: Number(x.updatedAt) || Date.now()
     };
   }
+  function normalizeAbilitySets(list) {
+    return (Array.isArray(list) ? list : []).map(function (set) {
+      return {
+        id: String((set && set.id) || uid()),
+        name: String((set && set.name) || ''),
+        abilities: ((set && set.abilities) || []).map(function (a) {
+          return String(a && typeof a === 'object' ? a.name || '' : a).trim();
+        }).filter(Boolean)
+      };
+    }).filter(function (set) { return set.name && set.abilities.length; });
+  }
   function serializeData(state) {
     return JSON.stringify({
-      app: 'lmf-secret-web', version: 2, exportedAt: new Date().toISOString(),
-      individuals: state.individuals, lords: state.lords
+      app: 'lmf-secret-web', version: 3, exportedAt: new Date().toISOString(),
+      individuals: state.individuals, lords: state.lords,
+      abilitySets: state.abilitySets || []
     }, null, 1);
   }
   function parseImport(text) {
     var data;
     try { data = JSON.parse(text); } catch (e) { throw new Error('JSONとして読めませんでした。'); }
-    var individuals = null, lords = null;
+    var individuals = null, lords = null, abilitySets = null;
     if (Array.isArray(data)) individuals = data;
     else if (data && typeof data === 'object') {
       individuals = data.individuals || data.records || null;
       lords = data.lords || data.lordRecords || null;
+      abilitySets = data.abilitySets || null;
     }
     if (!Array.isArray(individuals) && !Array.isArray(lords)) {
       throw new Error('秘伝記録のJSONではないようです（individuals / lords が見つかりません）。');
@@ -356,6 +369,7 @@
     return {
       individuals: (individuals || []).map(normalizeIndividual),
       lords: (lords || []).map(normalizeLord),
+      abilitySets: abilitySets === null ? null : normalizeAbilitySets(abilitySets),
       photoRefOnly: photoRefOnly
     };
   }
@@ -426,7 +440,7 @@
   }
 
   // ---------- 状態 ----------
-  var state = { individuals: [], lords: [], settings: { viewMode: 'standard' } };
+  var state = { individuals: [], lords: [], abilitySets: [], settings: { viewMode: 'standard' } };
   function loadState() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
@@ -434,6 +448,7 @@
       var data = JSON.parse(raw);
       state.individuals = (data.individuals || []).map(normalizeIndividual);
       state.lords = (data.lords || []).map(normalizeLord);
+      state.abilitySets = normalizeAbilitySets(data.abilitySets);
       if (data.settings && ['summary', 'standard', 'detail'].indexOf(data.settings.viewMode) >= 0) {
         state.settings.viewMode = data.settings.viewMode;
       }
@@ -812,6 +827,7 @@
     var sum = summaryOf(lord);
     var hasSecrets = allSecrets(lord).length > 0;
     var card = el('article', 'card');
+    card.setAttribute('data-lord-id', lord.id);
     if (AURA_COLORS[lord.color]) card.style.setProperty('--aura', AURA_COLORS[lord.color][0]);
     var head = el('div', 'card-head');
     head.appendChild(photoEl(lord));
@@ -2453,7 +2469,13 @@
           });
           state.individuals = state.individuals.concat(imported.individuals);
           state.lords = state.lords.concat(imported.lords);
-          if (saveState()) { close(); renderIndividuals(); renderLords(); }
+          if (imported.abilitySets) {
+            var setNames = {};
+            (state.abilitySets || []).forEach(function (set) { setNames[set.name] = 1; });
+            state.abilitySets = (state.abilitySets || []).concat(
+              imported.abilitySets.filter(function (set) { return !setNames[set.name]; }));
+          }
+          if (saveState()) { close(); renderIndividuals(); renderLords(); renderAbilityView(); }
         });
         var replace = el('button', 'btn primary', '置き換える');
         replace.addEventListener('click', function () {
@@ -2461,8 +2483,9 @@
               '件）を消して、読み込んだ内容に置き換えますか？')) return;
           state.individuals = imported.individuals;
           state.lords = imported.lords;
+          if (imported.abilitySets) state.abilitySets = imported.abilitySets;
           ui.openIds = {}; ui.lordOpenIds = {}; ui.lordViewIds = {};
-          if (saveState()) { close(); renderIndividuals(); renderLords(); }
+          if (saveState()) { close(); renderIndividuals(); renderLords(); renderAbilityView(); }
         });
         actions.appendChild(cancel);
         actions.appendChild(append);
@@ -2497,19 +2520,1287 @@
     });
   }
 
+  // ---------- 能力検索タブ（Muse版から移植 2026-12-27） ----------
+  // 流れ: ①能力を絞り込む →「能力を検索」、②能力を選ぶ、
+  // ③秘伝モンスターを探す →「秘伝モンスターを検索」。
+  // 条件は下書きで、検索ボタンを押すまで結果は動かない（未反映表示）。
+  // 例外: モンスターの種類名を選んだとき（とクリア）は即反映。
+  var AB = global.AbilityData || null;
+  var abDataLoading = false;
+  // 能力データ（約350KB）は能力検索タブを初めて開いたときに読み込む
+  function ensureAbilityData() {
+    if (AB || abDataLoading) return;
+    abDataLoading = true;
+    var script = document.createElement('script');
+    script.src = 'ability-data.js?v=20261227b';
+    script.onload = function () {
+      AB = global.AbilityData || null;
+      abDataLoading = false;
+      renderAbilityView();
+    };
+    script.onerror = function () { abDataLoading = false; renderAbilityView(); };
+    document.head.appendChild(script);
+  }
+  var ab = {
+    query: '', sourceFilter: new Set(), rarityFilter: new Set(),
+    tagFilter: new Set(), ownedOnly: false, terrainFilter: new Set(),
+    universalOnly: false, lordColorFilter: new Set(),
+    showTags: false, showTerrain: false, showWeather: false,
+    selected: new Map(), expandedKey: null, openPairs: new Set(),
+    recordAbilityDetail: null, recordAbilityViews: new Map(), limit: 60,
+    setSaveOpen: false, setNameDraft: '', setNameError: '',
+    setEditMode: false, renamingSetId: null, renameDraft: '', renameError: '',
+    confirmDeleteSetId: null, setNotice: '',
+    targetSpecies: null, targetColor: null, targetName: '',
+    targetCategoryName: '', targetSub: '', targetPickerOpen: false,
+    targetQuery: '', relatedFirst: true, relatedOnly: true,
+    appliedAbility: null, appliedMonster: null, monsterVisible: false,
+    scrollY: 0
+  };
+  function abToggleSet(set, value) {
+    var next = new Set(set);
+    if (next.has(value)) next.delete(value); else next.add(value);
+    return next;
+  }
+  function abSetsDiffer(a, b) {
+    return a.size !== b.size || Array.from(a).some(function (v) { return !b.has(v); });
+  }
+  function abHasUnappliedAbility() {
+    var ap = ab.appliedAbility;
+    if (!ap) return false;
+    return ab.query !== ap.query ||
+      abSetsDiffer(ab.sourceFilter, ap.sourceFilter) ||
+      abSetsDiffer(ab.rarityFilter, ap.rarityFilter) ||
+      abSetsDiffer(ab.tagFilter, ap.tagFilter) ||
+      ab.ownedOnly !== ap.ownedOnly ||
+      abSetsDiffer(ab.terrainFilter, ap.terrainFilter) ||
+      ab.universalOnly !== ap.universalOnly ||
+      ab.targetSpecies !== ap.targetSpecies ||
+      ab.targetColor !== ap.targetColor ||
+      ab.targetName !== ap.targetName ||
+      ab.targetCategoryName !== ap.targetCategoryName ||
+      ab.targetSub !== ap.targetSub ||
+      ab.relatedFirst !== ap.relatedFirst ||
+      ab.relatedOnly !== ap.relatedOnly;
+  }
+  function abHasUnappliedMonster() {
+    var ap = ab.appliedMonster;
+    if (!ap) return false;
+    return ab.selected.size !== ap.selected.size ||
+      Array.from(ab.selected.keys()).some(function (k) { return !ap.selected.has(k); }) ||
+      abSetsDiffer(ab.lordColorFilter, ap.lordColorFilter);
+  }
+  function abOwnedCounts() {
+    var counts = new Map();
+    state.lords.forEach(function (record) {
+      var keys = new Set(record.abilities.map(function (name) {
+        return AB.normalizeAbilityKey(name);
+      }));
+      keys.forEach(function (key) { counts.set(key, (counts.get(key) || 0) + 1); });
+    });
+    return counts;
+  }
+  function abAllRows() {
+    var seen = {};
+    var registeredOnly = [];
+    state.lords.forEach(function (record) {
+      record.abilities.forEach(function (name) {
+        var key = AB.normalizeAbilityKey(name);
+        if (seen[key] || AB.abilityDbEntriesFor(name).length) return;
+        seen[key] = 1;
+        registeredOnly.push({
+          name: name, key: key, entries: [], tags: [], cards: [],
+          sources: [], rarities: [], searchText: key
+        });
+      });
+    });
+    var sorted = registeredOnly.concat(AB.ABILITY_GROUPS).sort(function (a, b) {
+      return AB.compareAbilityNamesAiueo(a.name, b.name);
+    });
+    var parentKeys = new Map(), childByParentKey = new Map(), folded = new Set();
+    sorted.forEach(function (group) {
+      var roman = AB.abilityRomanLevel(group.name);
+      if (roman && (roman.level === 2 || roman.level === 4)) {
+        parentKeys.set(roman.baseKey + ':' + roman.level, group.key);
+      }
+    });
+    sorted.forEach(function (group) {
+      var roman = AB.abilityRomanLevel(group.name);
+      if (!roman || (roman.level !== 1 && roman.level !== 3)) return;
+      var parentKey = parentKeys.get(roman.baseKey + ':' + (roman.level + 1));
+      if (parentKey) { childByParentKey.set(parentKey, group); folded.add(group.key); }
+    });
+    return sorted.filter(function (g) { return !folded.has(g.key); })
+      .map(function (group) {
+        return { group: group, child: childByParentKey.get(group.key) || null };
+      });
+  }
+  function abDisplayRows(allRows, ownedCounts) {
+    var ap = ab.appliedAbility;
+    if (!ap) return [];
+    var keywords = ap.query.split(/[\s　]+/)
+      .map(function (w) { return AB.normalizeAbilityKey(w); }).filter(Boolean);
+    function passes(groups) {
+      if (ap.ownedOnly && !groups.some(function (g) { return ownedCounts.has(g.key); })) return false;
+      if (ap.sourceFilter.size && !groups.some(function (g) {
+        return g.sources.some(function (s) { return ap.sourceFilter.has(s); });
+      })) return false;
+      if (ap.rarityFilter.size && !groups.some(function (g) {
+        return g.rarities.some(function (r) { return ap.rarityFilter.has(r); });
+      })) return false;
+      if (ap.tagFilter.size && !Array.from(ap.tagFilter).every(function (t) {
+        return groups.some(function (g) { return g.tags.indexOf(t) >= 0; });
+      })) return false;
+      if (ap.terrainFilter.size && !groups.some(function (g) {
+        return AB.abilityTerrainKeys(g).some(function (k) { return ap.terrainFilter.has(k); });
+      })) return false;
+      if (ap.universalOnly && !groups.some(function (g) { return AB.isUniversalAbility(g); })) return false;
+      return keywords.every(function (w) {
+        return groups.some(function (g) { return g.searchText.indexOf(w) >= 0; });
+      });
+    }
+    return allRows.filter(function (row) {
+      return passes(row.child ? [row.group, row.child] : [row.group]);
+    }).map(function (row) {
+      return { group: row.group, child: row.child,
+        autoOpen: !!row.child && !passes([row.group]) };
+    });
+  }
+  function abTargetOf(ap) {
+    if (!ap || (ap.targetSpecies === null && !ap.targetColor)) return null;
+    return {
+      colorLabel: ap.targetColor ? AB.colorOf(ap.targetColor).label : '',
+      category: ap.targetCategoryName ||
+        (ap.targetSpecies !== null ? AB.monsterCategoryOf(ap.targetSpecies) : ''),
+      speciesName: ap.targetSpecies !== null ? (AB.SPECIES[ap.targetSpecies] || '') : ''
+    };
+  }
+  function abVisibleRows(allRows, ownedCounts) {
+    var display = abDisplayRows(allRows, ownedCounts);
+    var target = abTargetOf(ab.appliedAbility);
+    var reasonsByKey = new Map();
+    if (target) {
+      allRows.forEach(function (row) {
+        [row.group, row.child].forEach(function (g) {
+          if (!g) return;
+          var reasons = AB.abilityRelatedReasons(g, target);
+          if (reasons.length) reasonsByKey.set(g.key, reasons);
+        });
+      });
+    }
+    var relatedCount = target ? display.filter(function (row) {
+      return reasonsByKey.has(row.group.key) ||
+        (row.child && reasonsByKey.has(row.child.key));
+    }).length : 0;
+    var visible = display;
+    if (target) {
+      var scored = display.map(function (row) {
+        var reasons = new Set([].concat(
+          reasonsByKey.get(row.group.key) || [],
+          row.child ? (reasonsByKey.get(row.child.key) || []) : []));
+        var score = 0;
+        if (target.speciesName && reasons.has(target.speciesName)) score += 4;
+        if (target.category && reasons.has(target.category)) score += 2;
+        if (target.colorLabel && reasons.has(target.colorLabel)) score += 2;
+        return { row: row, score: score };
+      });
+      var filtered = ab.appliedAbility.relatedOnly
+        ? scored.filter(function (e) { return e.score > 0; }) : scored;
+      if (ab.appliedAbility.relatedFirst) {
+        filtered = filtered.slice().sort(function (a, b) { return b.score - a.score; });
+      }
+      visible = filtered.map(function (e) { return e.row; });
+    }
+    return { visible: visible, reasonsByKey: reasonsByKey, relatedCount: relatedCount };
+  }
+  function abMatchingRecords() {
+    var ap = ab.appliedMonster;
+    if (!ap || ap.selected.size === 0) return [];
+    return state.lords.filter(function (record) {
+      if (!ap.lordColorFilter.size) return true;
+      var c = AB.lordHidenColorOf(record.lordName || '');
+      return !!c && ap.lordColorFilter.has(c.value);
+    }).map(function (record) {
+      var owned = new Set(record.abilities.map(function (name) {
+        return AB.normalizeAbilityKey(name);
+      }));
+      var matched = [], missing = [];
+      ap.selected.forEach(function (name, key) {
+        if (owned.has(key)) matched.push(name); else missing.push(name);
+      });
+      var all = [], other = [], seen = new Set();
+      record.abilities.forEach(function (name) {
+        var key = AB.normalizeAbilityKey(name);
+        if (seen.has(key)) return;
+        seen.add(key);
+        var entry = { name: name, key: key };
+        all.push(entry);
+        if (!ap.selected.has(key)) other.push(entry);
+      });
+      return { record: record, matched: matched, missing: missing,
+        all: all, other: other };
+    }).filter(function (e) { return e.matched.length > 0; })
+      .sort(function (a, b) {
+        return b.matched.length - a.matched.length ||
+          (b.record.totalPower || 0) - (a.record.totalPower || 0) ||
+          String(a.record.name || '').localeCompare(String(b.record.name || ''), 'ja');
+      });
+  }
+  function abTargetMatches() {
+    var raw = ab.targetQuery.trim();
+    var q = AB.foldMonsterSearchText(raw);
+    if (!q) return [];
+    var colorQuery = AB.COLORS.filter(function (c) {
+      return raw === c.label || raw === 'オーラ' + c.label || raw === c.label + 'オーラ';
+    })[0];
+    function readings(m) {
+      return (AB.MONSTER_TYPE_READINGS[m.name] || []).map(AB.foldMonsterSearchText);
+    }
+    function rank(m) {
+      var name = AB.foldMonsterSearchText(m.name);
+      if (name === q) return 0;
+      if (name.indexOf(q) === 0) return 1;
+      if (name.indexOf(q) >= 0 || readings(m).some(function (r) { return r.indexOf(q) >= 0; })) return 2;
+      return 3;
+    }
+    return AB.MONSTER_TYPES.filter(function (m) {
+      return AB.foldMonsterSearchText(m.name).indexOf(q) >= 0 ||
+        readings(m).some(function (r) { return r.indexOf(q) >= 0; }) ||
+        AB.foldMonsterSearchText(AB.SPECIES[m.species] || '').indexOf(q) >= 0 ||
+        AB.foldMonsterSearchText(m.sub).indexOf(q) >= 0 ||
+        AB.foldMonsterSearchText(m.category).indexOf(q) >= 0 ||
+        (colorQuery && m.color === colorQuery.value);
+    }).sort(function (a, b) {
+      return rank(a) - rank(b) || a.name.localeCompare(b.name, 'ja');
+    });
+  }
+  function abApplyAbilitySearch(scroll) {
+    ab.appliedAbility = {
+      query: ab.query, sourceFilter: new Set(ab.sourceFilter),
+      rarityFilter: new Set(ab.rarityFilter), tagFilter: new Set(ab.tagFilter),
+      ownedOnly: ab.ownedOnly, terrainFilter: new Set(ab.terrainFilter),
+      universalOnly: ab.universalOnly, targetSpecies: ab.targetSpecies,
+      targetColor: ab.targetColor, targetName: ab.targetName,
+      targetCategoryName: ab.targetCategoryName, targetSub: ab.targetSub,
+      relatedFirst: ab.relatedFirst, relatedOnly: ab.relatedOnly
+    };
+    ab.limit = 60;
+    renderAbilityView();
+    if (scroll !== false) {
+      var sec = document.getElementById('ab-section-2');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+  function abPickTargetMonster(candidate) {
+    ab.targetSpecies = candidate.species;
+    ab.targetColor = candidate.color;
+    ab.targetName = candidate.name;
+    ab.targetCategoryName = candidate.category;
+    ab.targetSub = candidate.sub;
+    ab.targetPickerOpen = false;
+    ab.targetQuery = '';
+    // 種類名を選んだときは検索ボタンなしで即反映（他の下書きは未反映のまま）
+    var prev = ab.appliedAbility;
+    ab.appliedAbility = {
+      query: prev ? prev.query : '',
+      sourceFilter: prev ? prev.sourceFilter : new Set(),
+      rarityFilter: prev ? prev.rarityFilter : new Set(),
+      tagFilter: prev ? prev.tagFilter : new Set(),
+      ownedOnly: prev ? prev.ownedOnly : false,
+      terrainFilter: prev ? prev.terrainFilter : new Set(),
+      universalOnly: prev ? prev.universalOnly : false,
+      targetSpecies: candidate.species, targetColor: candidate.color,
+      targetName: candidate.name, targetCategoryName: candidate.category,
+      targetSub: candidate.sub,
+      relatedFirst: ab.relatedFirst, relatedOnly: ab.relatedOnly
+    };
+    ab.limit = 60;
+    renderAbilityView();
+    var sec = document.getElementById('ab-section-2');
+    if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function abClearTarget() {
+    ab.targetSpecies = null; ab.targetColor = null; ab.targetName = '';
+    ab.targetCategoryName = ''; ab.targetSub = '';
+    ab.relatedOnly = true;
+    if (ab.appliedAbility) {
+      ab.appliedAbility = Object.assign({}, ab.appliedAbility, {
+        targetSpecies: null, targetColor: null, targetName: '',
+        targetCategoryName: '', targetSub: '', relatedOnly: true
+      });
+    }
+    renderAbilityView();
+  }
+  function abToggleSelected(key, name) {
+    if (ab.selected.has(key)) ab.selected.delete(key);
+    else ab.selected.set(key, name);
+    renderAbilityView();
+  }
+  function abAbilityDetail(name) {
+    var entries = AB.abilityDbEntriesFor(name);
+    var box = el('div', 'ab-detail');
+    if (!entries.length) {
+      box.appendChild(el('p', 'ab-detail-name', name));
+      box.appendChild(el('p', 'ab-detail-dim', '能力DBに効果データがありません。'));
+      return box;
+    }
+    var groups = new Map();
+    entries.forEach(function (entry) {
+      var key = entry.desc + '\u0000' + entry.tags.join('|');
+      var g = groups.get(key);
+      if (g) {
+        if (entry.card && g.cards.indexOf(entry.card) < 0) g.cards.push(entry.card);
+      } else {
+        groups.set(key, { desc: entry.desc, tags: entry.tags,
+          cards: entry.card ? [entry.card] : [], source: entry.source });
+      }
+    });
+    Array.from(groups.values()).forEach(function (g, i) {
+      var part = el('div', i > 0 ? 'ab-detail-part' : '');
+      var head = el('p', 'ab-detail-name', name);
+      if (g.cards.length) {
+        head.appendChild(el('span', 'ab-detail-card',
+          (g.source === 'ノラモン' ? 'ノラモン秘伝' : 'カード') + ': ' + g.cards.join('／')));
+      }
+      part.appendChild(head);
+      if (g.desc) {
+        part.appendChild(el('p', 'ab-detail-desc',
+          g.desc.replace(/<br\s*\/?>/gi, '\n')));
+      } else {
+        part.appendChild(el('p', 'ab-detail-dim', '効果データがありません。'));
+      }
+      if (g.tags.length) {
+        var tags = el('p', 'ab-detail-tags');
+        g.tags.forEach(function (tag) { tags.appendChild(el('span', 'ab-tag', tag)); });
+        part.appendChild(tags);
+      }
+      box.appendChild(part);
+    });
+    return box;
+  }
+  function abStepHead(num, title, desc, id) {
+    var head = el('div', 'ab-step-head');
+    if (id) head.id = id;
+    head.appendChild(el('span', 'ab-step-num', String(num)));
+    var body = el('div', 'ab-step-body');
+    body.appendChild(el('h2', null, title));
+    body.appendChild(el('p', null, desc));
+    head.appendChild(body);
+    return head;
+  }
+  function abFilterRow(label) {
+    var row = el('div', 'ab-filter-row');
+    row.appendChild(el('span', 'ab-filter-label', label));
+    var chips = el('span', 'chips');
+    row.appendChild(chips);
+    row.chips = chips;
+    return row;
+  }
+  function abSearchButton(label, unapplied, onClick, disabled) {
+    var b = el('button', 'ab-search-btn', label);
+    b.type = 'button';
+    if (disabled) b.disabled = true;
+    if (unapplied) b.appendChild(el('span', 'ab-unapplied', '未反映'));
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  function abRenderSets(parent) {
+    var sets = state.abilitySets || [];
+    var section = el('section', 'ab-panel');
+    var head = el('div', 'ab-panel-head');
+    head.appendChild(el('p', 'ab-panel-title', 'セット'));
+    if (ab.selected.size === 0 && !ab.setSaveOpen) {
+      head.appendChild(el('span', 'ab-dim', '能力を選ぶと保存できます'));
+    }
+    var btns = el('span', 'ab-panel-btns');
+    if (sets.length) {
+      var editBtn = el('button', 'btn small' + (ab.setEditMode ? ' primary' : ''),
+        ab.setEditMode ? '編集を終わる' : '編集');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', function () {
+        ab.setEditMode = !ab.setEditMode;
+        ab.renamingSetId = null; ab.confirmDeleteSetId = null;
+        renderAbilityView();
+      });
+      btns.appendChild(editBtn);
+    }
+    var saveBtn = el('button', 'btn small', '今の選択を保存');
+    saveBtn.type = 'button';
+    saveBtn.disabled = ab.selected.size === 0;
+    saveBtn.addEventListener('click', function () {
+      ab.setSaveOpen = !ab.setSaveOpen; ab.setNameError = '';
+      renderAbilityView();
+    });
+    btns.appendChild(saveBtn);
+    head.appendChild(btns);
+    section.appendChild(head);
+
+    if (ab.setSaveOpen) {
+      var form = el('form', 'ab-inline-form');
+      var input = el('input', 'ab-text-input');
+      input.id = 'ab-set-name';
+      input.placeholder = 'セット名（例: 緑獣セット）';
+      input.value = ab.setNameDraft;
+      input.addEventListener('input', function () { ab.setNameDraft = input.value; });
+      form.appendChild(input);
+      var submit = el('button', 'btn small primary', '保存する（' + ab.selected.size + '件）');
+      submit.type = 'submit';
+      form.appendChild(submit);
+      var cancel = el('button', 'btn small', 'キャンセル');
+      cancel.type = 'button';
+      cancel.addEventListener('click', function () {
+        ab.setSaveOpen = false; renderAbilityView();
+      });
+      form.appendChild(cancel);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var name = ab.setNameDraft.trim();
+        if (!name) { ab.setNameError = 'セット名を入れてください（例: 緑獣セット）。'; renderAbilityView(); return; }
+        if (ab.selected.size === 0) { ab.setNameError = '能力を1つ以上選んでから保存してください。'; renderAbilityView(); return; }
+        state.abilitySets = sets.concat([{
+          id: uid(), name: name, abilities: Array.from(ab.selected.values())
+        }]);
+        if (saveState()) {
+          ab.setNotice = '「' + name + '」を保存しました。';
+          ab.setSaveOpen = false; ab.setNameDraft = ''; ab.setNameError = '';
+        }
+        renderAbilityView();
+      });
+      section.appendChild(form);
+      if (ab.setNameError) section.appendChild(el('p', 'ab-error', ab.setNameError));
+    }
+
+    if (sets.length && ab.setEditMode) {
+      var list = el('ul', 'ab-set-edit-list');
+      sets.forEach(function (set) {
+        var li = el('li', 'ab-set-edit-item');
+        if (ab.renamingSetId === set.id) {
+          var form2 = el('form', 'ab-inline-form');
+          var input2 = el('input', 'ab-text-input');
+          input2.id = 'ab-rename';
+          input2.value = ab.renameDraft;
+          input2.addEventListener('input', function () { ab.renameDraft = input2.value; });
+          form2.appendChild(input2);
+          var ok = el('button', 'btn small primary', '保存'); ok.type = 'submit';
+          form2.appendChild(ok);
+          var ng = el('button', 'btn small', 'キャンセル'); ng.type = 'button';
+          ng.addEventListener('click', function () {
+            ab.renamingSetId = null; ab.renameError = ''; renderAbilityView();
+          });
+          form2.appendChild(ng);
+          form2.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var name = ab.renameDraft.trim();
+            if (!name) { ab.renameError = 'セット名を入れてください。'; renderAbilityView(); return; }
+            set.name = name;
+            if (saveState()) {
+              ab.setNotice = '名前を「' + name + '」に変更しました。';
+              ab.renamingSetId = null; ab.renameError = '';
+            }
+            renderAbilityView();
+          });
+          li.appendChild(form2);
+          if (ab.renameError) li.appendChild(el('p', 'ab-error', ab.renameError));
+        } else if (ab.confirmDeleteSetId === set.id) {
+          var row = el('div', 'ab-inline-form');
+          row.appendChild(el('span', 'ab-set-name', '「' + set.name + '」を削除しますか？'));
+          var del = el('button', 'btn small danger', '削除する'); del.type = 'button';
+          del.addEventListener('click', function () {
+            state.abilitySets = sets.filter(function (s) { return s.id !== set.id; });
+            if (saveState()) {
+              ab.setNotice = 'セットを削除しました。';
+              ab.confirmDeleteSetId = null;
+            }
+            renderAbilityView();
+          });
+          row.appendChild(del);
+          var cancel2 = el('button', 'btn small', 'キャンセル'); cancel2.type = 'button';
+          cancel2.addEventListener('click', function () {
+            ab.confirmDeleteSetId = null; renderAbilityView();
+          });
+          row.appendChild(cancel2);
+          li.appendChild(row);
+        } else {
+          var row2 = el('div', 'ab-inline-form');
+          var nameEl = el('span', 'ab-set-name', set.name);
+          nameEl.appendChild(el('span', 'ab-dim', ' ' + set.abilities.length + '件'));
+          row2.appendChild(nameEl);
+          var rename = el('button', 'btn small', '名前変更'); rename.type = 'button';
+          rename.addEventListener('click', function () {
+            ab.renamingSetId = set.id; ab.renameDraft = set.name;
+            ab.renameError = ''; ab.confirmDeleteSetId = null;
+            renderAbilityView();
+          });
+          row2.appendChild(rename);
+          var overwrite = el('button', 'btn small', '今の選択で上書き');
+          overwrite.type = 'button';
+          overwrite.disabled = ab.selected.size === 0;
+          overwrite.addEventListener('click', function () {
+            set.abilities = Array.from(ab.selected.values());
+            if (saveState()) ab.setNotice = '今の選択で上書き保存しました。';
+            renderAbilityView();
+          });
+          row2.appendChild(overwrite);
+          var delBtn = el('button', 'btn small danger', '削除'); delBtn.type = 'button';
+          delBtn.addEventListener('click', function () {
+            ab.confirmDeleteSetId = set.id; ab.renamingSetId = null;
+            renderAbilityView();
+          });
+          row2.appendChild(delBtn);
+          li.appendChild(row2);
+        }
+        list.appendChild(li);
+      });
+      section.appendChild(list);
+    } else if (sets.length) {
+      var chips = el('div', 'chips ab-set-chips');
+      sets.forEach(function (set) {
+        var active = ab.selected.size === set.abilities.length &&
+          set.abilities.every(function (name) {
+            return ab.selected.has(AB.normalizeAbilityKey(name));
+          });
+        var b = el('button', 'chip' + (active ? ' selected' : ''), set.name);
+        b.type = 'button';
+        b.appendChild(el('span', 'ab-chip-count', set.abilities.length + '件'));
+        b.addEventListener('click', function () {
+          var next = new Map();
+          set.abilities.forEach(function (name) {
+            next.set(AB.normalizeAbilityKey(name), name);
+          });
+          ab.selected = next;
+          abAllRows().forEach(function (row) {
+            if (row.child && next.has(row.child.key)) ab.openPairs.add(row.group.key);
+          });
+          ab.setNotice = '「' + set.name + '」の能力 ' + next.size +
+            ' 件を選択しました。③「秘伝モンスターを探す」で検索すると合致するロード記録が出ます。';
+          renderAbilityView();
+        });
+        chips.appendChild(b);
+      });
+      section.appendChild(chips);
+    }
+    if (ab.setNotice) section.appendChild(el('p', 'ab-dim ab-notice', ab.setNotice));
+    parent.appendChild(section);
+  }
+  function abRenderTarget(parent, relatedCount) {
+    var hasTarget = ab.targetSpecies !== null || !!ab.targetColor;
+    var targetCategory = ab.targetCategoryName ||
+      (ab.targetSpecies !== null ? AB.monsterCategoryOf(ab.targetSpecies) : '');
+    var targetColorLabel = ab.targetColor ? AB.colorOf(ab.targetColor).label : '';
+    var targetSpeciesName = ab.targetSpecies !== null ? (AB.SPECIES[ab.targetSpecies] || '') : '';
+    var summary = [ab.targetName, targetColorLabel, targetCategory,
+      targetSpeciesName, ab.targetSub ? '副血統' + ab.targetSub : '']
+      .filter(Boolean).join('・');
+    var section = el('section', 'ab-panel');
+    var head = el('div', 'ab-panel-head');
+    head.appendChild(el('p', 'ab-panel-title', 'モンスターに合う能力'));
+    if (hasTarget) head.appendChild(el('span', 'ab-target-chip', summary));
+    else head.appendChild(el('span', 'ab-dim', '色・モン類・種族に合う能力を先に出します'));
+    var btns = el('span', 'ab-panel-btns');
+    if (hasTarget) {
+      var clear = el('button', 'btn small', 'クリア'); clear.type = 'button';
+      clear.addEventListener('click', abClearTarget);
+      btns.appendChild(clear);
+    }
+    var pick = el('button', 'btn small' + (ab.targetPickerOpen ? ' primary' : ''),
+      hasTarget ? '変更' : 'モンスターを選ぶ');
+    pick.type = 'button';
+    pick.addEventListener('click', function () {
+      ab.targetPickerOpen = !ab.targetPickerOpen; renderAbilityView();
+    });
+    btns.appendChild(pick);
+    head.appendChild(btns);
+    section.appendChild(head);
+
+    if (hasTarget) {
+      var toggles = el('div', 'chips ab-related-toggles');
+      toggles.appendChild(chip('関連を先に表示', ab.relatedFirst, function () {
+        ab.relatedFirst = !ab.relatedFirst; renderAbilityView();
+      }));
+      toggles.appendChild(chip('関連だけ表示', ab.relatedOnly, function () {
+        ab.relatedOnly = !ab.relatedOnly; renderAbilityView();
+      }));
+      var ap = ab.appliedAbility;
+      var reflected = ap && ab.targetSpecies === ap.targetSpecies &&
+        ab.targetColor === ap.targetColor &&
+        ab.relatedFirst === ap.relatedFirst && ab.relatedOnly === ap.relatedOnly;
+      toggles.appendChild(el('span', 'ab-dim', reflected
+        ? '関連 ' + relatedCount + ' 件' +
+          (ab.relatedOnly ? 'だけ表示中' : ab.relatedFirst ? 'を先に表示中' : '')
+        : '「能力を検索」を押すと反映されます'));
+      section.appendChild(toggles);
+    }
+
+    if (ab.targetPickerOpen) {
+      var picker = el('div', 'ab-target-picker');
+      var searchWrap = el('div', 'ab-search-wrap');
+      var input = el('input', 'ab-text-input ab-search-input');
+      input.id = 'ab-target-query';
+      input.placeholder = 'モンスターの種類名で探す（例: ハムクロース）';
+      input.value = ab.targetQuery;
+      searchWrap.appendChild(input);
+      var candidatesBox = el('div', 'ab-target-candidates');
+      function drawCandidates() {
+        candidatesBox.innerHTML = '';
+        if (!ab.targetQuery.trim()) {
+          candidatesBox.appendChild(el('p', 'ab-dim',
+            '種類名を入れると候補が出ます（全' + AB.MONSTER_TYPES.length +
+            '種。例: ハムクロース＝緑・獣族・ハム）'));
+          return;
+        }
+        var matches = abTargetMatches();
+        var shown = matches.slice(0, 24);
+        if (!shown.length) {
+          candidatesBox.appendChild(el('p', 'ab-dim',
+            'その名前のモンスターが見つかりません（全' + AB.MONSTER_TYPES.length +
+            '種）。下の種族・色からも選べます。'));
+          return;
+        }
+        candidatesBox.appendChild(el('p', 'ab-dim', matches.length + ' 件' +
+          (matches.length > shown.length ? '（先頭 ' + shown.length + ' 件を表示）' : '')));
+        var chips = el('div', 'chips');
+        shown.forEach(function (candidate) {
+          var b = el('button', 'chip', candidate.name);
+          b.type = 'button';
+          b.appendChild(el('span', 'ab-chip-count',
+            AB.colorOf(candidate.color).label + '・' + candidate.category + '・' +
+            AB.SPECIES[candidate.species] + '・副血統' + candidate.sub));
+          b.addEventListener('click', function () { abPickTargetMonster(candidate); });
+          chips.appendChild(b);
+        });
+        candidatesBox.appendChild(chips);
+      }
+      input.addEventListener('input', function () {
+        ab.targetQuery = input.value; drawCandidates();
+      });
+      picker.appendChild(searchWrap);
+      picker.appendChild(candidatesBox);
+      drawCandidates();
+
+      var colorRow = abFilterRow('オーラ色');
+      AB.COLORS.forEach(function (color) {
+        colorRow.chips.appendChild(chip(color.label, ab.targetColor === color.value,
+          function () {
+            ab.targetColor = ab.targetColor === color.value ? null : color.value;
+            ab.targetName = ''; ab.targetCategoryName = ''; ab.targetSub = '';
+            renderAbilityView();
+          }, { dot: color.hex }));
+      });
+      picker.appendChild(colorRow);
+
+      picker.appendChild(el('p', 'ab-dim', '種族（アイコンで選択、モン類は自動で付きます）'));
+      var grid = el('div', 'species-filter-grid');
+      AB.SPECIES.forEach(function (speciesName, i) {
+        var b = el('button', 'species-chip' + (ab.targetSpecies === i ? ' selected' : ''));
+        b.type = 'button';
+        var icon = speciesIcon(speciesName);
+        if (icon) b.appendChild(icon);
+        b.appendChild(el('span', null, speciesName));
+        b.addEventListener('click', function () {
+          ab.targetSpecies = ab.targetSpecies === i ? null : i;
+          ab.targetName = ''; ab.targetCategoryName = ''; ab.targetSub = '';
+          renderAbilityView();
+        });
+        grid.appendChild(b);
+      });
+      picker.appendChild(grid);
+      section.appendChild(picker);
+    }
+    parent.appendChild(section);
+  }
+  function abRenderFilters(parent) {
+    var filterCount = ab.sourceFilter.size + ab.rarityFilter.size +
+      ab.tagFilter.size + ab.terrainFilter.size +
+      (ab.ownedOnly ? 1 : 0) + (ab.universalOnly ? 1 : 0);
+    var section = el('section', 'ab-panel');
+    var head = el('div', 'ab-panel-head');
+    var title = el('p', 'ab-panel-title', '絞り込み');
+    if (filterCount > 0) title.appendChild(el('span', 'ab-chip-count', ' ' + filterCount));
+    head.appendChild(title);
+    var reset = el('button', 'btn small', 'リセット');
+    reset.type = 'button';
+    reset.disabled = filterCount === 0 && !ab.query;
+    reset.addEventListener('click', function () {
+      ab.query = ''; ab.sourceFilter = new Set(); ab.rarityFilter = new Set();
+      ab.tagFilter = new Set(); ab.ownedOnly = false;
+      ab.terrainFilter = new Set(); ab.universalOnly = false;
+      renderAbilityView();
+    });
+    head.appendChild(reset);
+    section.appendChild(head);
+
+    var sourceRow = abFilterRow('入手元');
+    [['イベント', 'イベ'], ['閃き', '閃き'], ['EXトレ', 'EX'],
+     ['伝授', '伝授'], ['ノラモン', 'ノラモン']].forEach(function (pair) {
+      sourceRow.chips.appendChild(chip(pair[1], ab.sourceFilter.has(pair[0]), function () {
+        ab.sourceFilter = abToggleSet(ab.sourceFilter, pair[0]); renderAbilityView();
+      }));
+    });
+    section.appendChild(sourceRow);
+
+    var rarityRow = abFilterRow('レアリティ');
+    rarityRow.chips.appendChild(chip('全て', ab.rarityFilter.size === 0, function () {
+      ab.rarityFilter = new Set(); renderAbilityView();
+    }));
+    ['MR', 'SSR', 'SR', 'その他'].forEach(function (rarity) {
+      rarityRow.chips.appendChild(chip(rarity, ab.rarityFilter.has(rarity), function () {
+        ab.rarityFilter = abToggleSet(ab.rarityFilter, rarity); renderAbilityView();
+      }));
+    });
+    section.appendChild(rarityRow);
+
+    var terrainCount = AB.ABILITY_TERRAINS.filter(function (t) {
+      return ab.terrainFilter.has(t.key);
+    }).length;
+    var weatherCount = AB.ABILITY_WEATHERS.filter(function (t) {
+      return ab.terrainFilter.has(t.key);
+    }).length;
+    var foldRow = el('div', 'chips ab-fold-row');
+    foldRow.appendChild(chip('地形' + (terrainCount ? ' ' + terrainCount : '') +
+      (ab.showTerrain ? ' ⌃' : ' ⌄'), terrainCount > 0, function () {
+        ab.showTerrain = !ab.showTerrain; renderAbilityView();
+      }));
+    foldRow.appendChild(chip('天候' + (weatherCount ? ' ' + weatherCount : '') +
+      (ab.showWeather ? ' ⌃' : ' ⌄'), weatherCount > 0, function () {
+        ab.showWeather = !ab.showWeather; renderAbilityView();
+      }));
+    section.appendChild(foldRow);
+    if (ab.showTerrain) {
+      var terrainRow = abFilterRow('地形');
+      AB.ABILITY_TERRAINS.forEach(function (terrain) {
+        terrainRow.chips.appendChild(chip(terrain.label + ' ' + terrain.count,
+          ab.terrainFilter.has(terrain.key), function () {
+            ab.terrainFilter = abToggleSet(ab.terrainFilter, terrain.key);
+            renderAbilityView();
+          }));
+      });
+      section.appendChild(terrainRow);
+    }
+    if (ab.showWeather) {
+      var weatherRow = abFilterRow('天候');
+      AB.ABILITY_WEATHERS.forEach(function (weather) {
+        weatherRow.chips.appendChild(chip(weather.label + ' ' + weather.count,
+          ab.terrainFilter.has(weather.key), function () {
+            ab.terrainFilter = abToggleSet(ab.terrainFilter, weather.key);
+            renderAbilityView();
+          }));
+      });
+      section.appendChild(weatherRow);
+    }
+
+    var miscRow = el('div', 'chips ab-fold-row');
+    miscRow.appendChild(chip('汎用能力 ' + AB.ABILITY_UNIVERSAL_COUNT,
+      ab.universalOnly, function () {
+        ab.universalOnly = !ab.universalOnly; renderAbilityView();
+      }));
+    miscRow.appendChild(chip('手持ちにある能力だけ', ab.ownedOnly, function () {
+      ab.ownedOnly = !ab.ownedOnly; renderAbilityView();
+    }));
+    miscRow.appendChild(chip('タグ' + (ab.tagFilter.size ? ' ' + ab.tagFilter.size : '') +
+      (ab.showTags ? ' ⌃' : ' ⌄'), ab.tagFilter.size > 0, function () {
+        ab.showTags = !ab.showTags; renderAbilityView();
+      }));
+    section.appendChild(miscRow);
+    if (ab.showTags) {
+      var tagChips = el('div', 'chips');
+      AB.ABILITY_TAGS.forEach(function (tag) {
+        tagChips.appendChild(chip(tag.name + ' ' + tag.count,
+          ab.tagFilter.has(tag.name), function () {
+            ab.tagFilter = abToggleSet(ab.tagFilter, tag.name); renderAbilityView();
+          }));
+      });
+      section.appendChild(tagChips);
+    }
+    parent.appendChild(section);
+  }
+  function abAbilityRow(group, child, ownedCounts, reasonsByKey) {
+    var wrap = el('div', 'ab-ability-row-wrap');
+    var row = el('div', 'ab-ability-row');
+    var isSelected = ab.selected.has(group.key);
+    var owned = ownedCounts.get(group.key) || 0;
+    var childOpen = !!child && ab.openPairs.has(group.key);
+    var reasons = Array.from(new Set([].concat(
+      reasonsByKey.get(group.key) || [],
+      child && !childOpen ? (reasonsByKey.get(child.key) || []) : [])));
+    function sourceLabel(s) {
+      return s === 'イベント' ? 'イベ' : s === 'EXトレ' ? 'EX' : s;
+    }
+    var detail = [
+      reasons.length ? '【' + reasons.join('・') + '】' : ''
+    ].concat(Array.from(new Set([
+      group.cards.slice(0, 3).join('／') + (group.cards.length > 3 ? ' ほか' : '')
+    ].concat(group.sources.map(sourceLabel), group.rarities, group.tags)
+      .filter(Boolean)))).filter(Boolean).join('・');
+
+    var main = el('button', 'ab-ability-main');
+    main.type = 'button';
+    main.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    main.appendChild(el('span', 'ab-check' + (isSelected ? ' on' : ''), '✓'));
+    var text = el('span', 'ab-ability-text');
+    text.appendChild(el('span', 'ab-ability-name', group.name));
+    if (detail) text.appendChild(el('span', 'ab-ability-detail', detail));
+    main.appendChild(text);
+    if (owned > 0) main.appendChild(el('span', 'ab-owned-badge', owned + '件'));
+    main.addEventListener('click', function () { abToggleSelected(group.key, group.name); });
+    row.appendChild(main);
+
+    if (child) {
+      var childSelected = ab.selected.has(child.key);
+      var childOwned = ownedCounts.get(child.key) || 0;
+      var roman = AB.abilityRomanLevel(child.name);
+      var childLabel = roman && roman.level === 3 ? 'Ⅲ' : 'Ⅰ';
+      var childBtn = el('button', 'ab-child-btn' + (childSelected ? ' on' : ''),
+        childLabel + (!childOpen && childOwned > 0 ? ' ' + childOwned + '件' : '') +
+        (childOpen ? ' ⌃' : ' ⌄'));
+      childBtn.type = 'button';
+      childBtn.addEventListener('click', function () {
+        if (ab.openPairs.has(group.key)) ab.openPairs.delete(group.key);
+        else ab.openPairs.add(group.key);
+        renderAbilityView();
+      });
+      row.appendChild(childBtn);
+    }
+    var expanded = ab.expandedKey === group.key;
+    var effectBtn = el('button', 'ab-effect-btn', '効果');
+    effectBtn.type = 'button';
+    effectBtn.addEventListener('click', function () {
+      ab.expandedKey = expanded ? null : group.key;
+      renderAbilityView();
+    });
+    row.appendChild(effectBtn);
+    wrap.appendChild(row);
+    if (expanded) wrap.appendChild(abAbilityDetail(group.name));
+    if (child && childOpen) {
+      var childWrap = el('div', 'ab-child-wrap');
+      childWrap.appendChild(abAbilityRow(child, null, ownedCounts, reasonsByKey));
+      wrap.appendChild(childWrap);
+    }
+    return wrap;
+  }
+  function abJumpToLord(record) {
+    ab.scrollY = window.scrollY;
+    ui.lordPending = defaultLordFilter();
+    ui.lordApplied = defaultLordFilter();
+    ui.lordPanelOpen = false;
+    var panel = document.getElementById('filter-panel-lords');
+    if (panel) panel.hidden = true;
+    var search = document.getElementById('search-lords');
+    if (search) search.value = '';
+    ui.lordOpenIds[record.id] = true;
+    ui.lordViewIds[record.id] = 'secrets';
+    switchTab('lords');
+    renderLords();
+    refreshFilterChrome();
+    var card = document.querySelector('[data-lord-id="' + record.id + '"]');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function abRecordCard(entry) {
+    var record = entry.record;
+    var ap = ab.appliedMonster;
+    var color = AB.COLORS.filter(function (c) { return c.label === record.color; })[0];
+    var lordColor = AB.lordHidenColorOf(record.lordName || '');
+    var heading = record.name || record.species || '（名前なし）';
+    var view = ab.recordAbilityViews.get(record.id) || 'all';
+    var card = el('article', 'card ab-record-card');
+    if (color) card.style.setProperty('--aura', color.hex);
+
+    var head = el('div', 'ab-record-head');
+    var photoBtn = el('button', 'ab-photo-btn');
+    photoBtn.type = 'button';
+    photoBtn.setAttribute('aria-label', heading + ' の秘伝を見る（ロード秘伝タブで開く）');
+    photoBtn.appendChild(photoEl(record));
+    photoBtn.appendChild(el('span', 'ab-photo-label', '秘伝へ ›'));
+    photoBtn.addEventListener('click', function () { abJumpToLord(record); });
+    head.appendChild(photoBtn);
+    var main = el('div', 'card-main');
+    main.appendChild(nameLine(record));
+    var meta = el('div', 'card-meta');
+    if (record.name && record.species) meta.appendChild(el('span', 'meta-species', record.species));
+    if (record.color) {
+      var aura = auraChip(record.color);
+      if (aura) { aura.textContent = record.color + 'オーラ'; meta.appendChild(aura); }
+    }
+    if (record.lordName) {
+      var lordChip = el('span', 'aura-chip',
+        record.lordName + (record.stars != null ? ' ★' + record.stars : ''));
+      if (lordColor) {
+        lordChip.style.background = lordColor.hex;
+        lordChip.style.color = lordColor.onHex;
+      }
+      meta.appendChild(lordChip);
+    }
+    main.appendChild(meta);
+    head.appendChild(main);
+    card.appendChild(head);
+
+    var toggle = el('div', 'lord-view-toggle ab-record-toggle');
+    [['all', '全能力 ' + entry.all.length + '件'],
+     ['missing', '未習得 ' + entry.missing.length + '個'],
+     ['other', '他習得 ' + entry.other.length + '個']].forEach(function (pair) {
+      var b = el('button', view === pair[0] ? 'active' : '', pair[1]);
+      b.type = 'button';
+      b.addEventListener('click', function () {
+        ab.recordAbilityViews.set(record.id, pair[0]);
+        ab.recordAbilityDetail = null;
+        renderAbilityView();
+      });
+      toggle.appendChild(b);
+    });
+    card.appendChild(toggle);
+
+    var body = el('div', 'ab-record-body');
+    function abilityButton(ability, opts) {
+      opts = opts || {};
+      var style = AB.abilityCardStyle(ability.name);
+      var b = el('button', 'ability-card ab-record-ability',
+        (opts.check ? '✓ ' : opts.plus ? '＋ ' : '') + ability.name +
+        (opts.added ? '（追加済み）' : ''));
+      b.type = 'button';
+      b.style.background = style.background;
+      b.style.borderColor = style.border;
+      b.style.color = style.text;
+      if (opts.disabled) b.disabled = true;
+      b.addEventListener('click', opts.onClick);
+      return b;
+    }
+    if (view === 'all') {
+      body.appendChild(el('p', 'ab-dim',
+        '全能力（持っている能力すべて。✓は選んだ能力。押すと効果が出ます）'));
+      if (!entry.all.length) {
+        body.appendChild(el('p', 'ab-dim', '保持能力は登録されていません。'));
+      } else {
+        var grid = el('div', 'ability-grid');
+        entry.all.forEach(function (ability) {
+          var detailKey = record.id + ':' + ability.key;
+          var item = el('div', 'ab-record-ability-item');
+          item.appendChild(abilityButton(ability, {
+            check: ap.selected.has(ability.key),
+            onClick: function () {
+              ab.recordAbilityDetail =
+                ab.recordAbilityDetail === detailKey ? null : detailKey;
+              renderAbilityView();
+            }
+          }));
+          if (ab.recordAbilityDetail === detailKey) {
+            item.appendChild(abAbilityDetail(ability.name));
+          }
+          grid.appendChild(item);
+        });
+        body.appendChild(grid);
+      }
+    } else if (view === 'missing') {
+      body.appendChild(el('p', 'ab-dim', '未習得の能力（選んだ能力のうち持っていないもの）'));
+      if (!entry.missing.length) {
+        body.appendChild(el('p', 'ab-dim', '選んだ能力は全部持っています。'));
+      } else {
+        var grid2 = el('div', 'ability-grid');
+        entry.missing.forEach(function (name) {
+          var detailKey = record.id + ':missing:' + AB.normalizeAbilityKey(name);
+          var item = el('div', 'ab-record-ability-item');
+          item.appendChild(abilityButton({ name: name }, {
+            onClick: function () {
+              ab.recordAbilityDetail =
+                ab.recordAbilityDetail === detailKey ? null : detailKey;
+              renderAbilityView();
+            }
+          }));
+          if (ab.recordAbilityDetail === detailKey) {
+            item.appendChild(abAbilityDetail(name));
+          }
+          grid2.appendChild(item);
+        });
+        body.appendChild(grid2);
+      }
+    } else {
+      body.appendChild(el('p', 'ab-dim',
+        '他習得の能力（選択していない保持能力。押すと選択に追加されます）'));
+      if (!entry.other.length) {
+        body.appendChild(el('p', 'ab-dim', '選択していない保持能力はありません。'));
+      } else {
+        var grid3 = el('div', 'ability-grid');
+        entry.other.forEach(function (ability) {
+          var added = ab.selected.has(ability.key);
+          grid3.appendChild(abilityButton(ability, {
+            check: added, plus: !added, added: added, disabled: added,
+            onClick: function () {
+              ab.selected.set(ability.key, ability.name);
+              renderAbilityView();
+            }
+          }));
+        });
+        body.appendChild(grid3);
+        if (entry.other.some(function (a) { return ab.selected.has(a.key); })) {
+          body.appendChild(el('p', 'ab-dim ab-notice',
+            '追加した能力は上の選択チップに入ります。「秘伝モンスターを検索」で結果に反映されます。'));
+        }
+      }
+    }
+    card.appendChild(body);
+    return card;
+  }
+  function renderAbilityView() {
+    var root = document.getElementById('view-ability');
+    if (!root) return;
+    if (!AB) {
+      if (root.hidden) return; // 開くまでは読み込まない
+      root.innerHTML = '';
+      root.appendChild(el('p', 'ab-empty', abDataLoading
+        ? '能力データを読み込んでいます…'
+        : '能力データを読み込めませんでした。開き直してみてください。'));
+      ensureAbilityData();
+      return;
+    }
+    var activeId = document.activeElement && document.activeElement.id;
+    var ownedCounts = abOwnedCounts();
+    var allRows = abAllRows();
+    var result = abVisibleRows(allRows, ownedCounts);
+    // 親だけでは条件を満たさない行は中身を開いて出す
+    result.visible.forEach(function (row) {
+      if (row.autoOpen) ab.openPairs.add(row.group.key);
+    });
+    var unappliedAbility = abHasUnappliedAbility();
+    var unappliedMonster = abHasUnappliedMonster();
+
+    root.innerHTML = '';
+    var main = el('div', 'ab-main');
+    main.appendChild(abStepHead(1, '能力を絞り込む',
+      'キーワード・モンスター・タグなどで、探す能力を絞ります'));
+
+    var form = el('form', 'ab-search-wrap');
+    var queryInput = el('input', 'ab-text-input ab-search-input');
+    queryInput.id = 'ab-query';
+    queryInput.placeholder = '能力名・カード名・効果文（AND検索）';
+    queryInput.value = ab.query;
+    queryInput.setAttribute('enterkeyhint', 'search');
+    queryInput.addEventListener('input', function () {
+      ab.query = queryInput.value;
+      var badge = document.getElementById('ab-ability-unapplied');
+      if (badge) badge.hidden = !abHasUnappliedAbility();
+    });
+    form.appendChild(queryInput);
+    if (ab.query) {
+      var clearQ = el('button', 'ab-clear-btn', '×');
+      clearQ.type = 'button';
+      clearQ.setAttribute('aria-label', '検索をクリア');
+      clearQ.addEventListener('click', function () {
+        ab.query = ''; renderAbilityView();
+      });
+      form.appendChild(clearQ);
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault(); abApplyAbilitySearch();
+    });
+    main.appendChild(form);
+
+    abRenderSets(main);
+    abRenderTarget(main, result.relatedCount);
+    abRenderFilters(main);
+
+    var abilitySearchBtn = abSearchButton('能力を検索', unappliedAbility, function () {
+      abApplyAbilitySearch();
+    });
+    var badge = abilitySearchBtn.querySelector('.ab-unapplied');
+    if (badge) badge.id = 'ab-ability-unapplied';
+    else {
+      var hiddenBadge = el('span', 'ab-unapplied', '未反映');
+      hiddenBadge.id = 'ab-ability-unapplied';
+      hiddenBadge.hidden = true;
+      abilitySearchBtn.appendChild(hiddenBadge);
+    }
+    main.appendChild(abilitySearchBtn);
+
+    main.appendChild(abStepHead(2, '能力を選ぶ',
+      '絞り込みで出た能力から、持たせたい能力を選びます', 'ab-section-2'));
+    var countLine = el('p', 'ab-count-line');
+    if (!ab.appliedAbility) {
+      countLine.appendChild(el('span', 'ab-count-strong',
+        '①で「能力を検索」を押すと一覧が出ます'));
+    } else {
+      countLine.appendChild(el('span', null, result.visible.length + ' 件'));
+    }
+    if (ab.selected.size > 0) {
+      countLine.appendChild(el('span', 'ab-count-strong',
+        '選択 ' + ab.selected.size + ' 件'));
+    }
+    if (unappliedAbility) {
+      countLine.appendChild(el('span', 'ab-count-warn',
+        '絞り込み条件に未反映の変更があります。①の「能力を検索」で反映されます'));
+    }
+    main.appendChild(countLine);
+
+    var listSection = el('section', 'ab-list-section');
+    if (!ab.appliedAbility) {
+      var empty = el('p', 'ab-empty');
+      empty.appendChild(document.createTextNode(
+        'まだ能力を検索していません。①で条件を選んで「能力を検索」を押すと能力一覧が出ます。'));
+      empty.appendChild(el('br'));
+      empty.appendChild(document.createTextNode(
+        '条件なしで押すと全件出ます。モンスター名を選ぶとすぐ出ます。'));
+      listSection.appendChild(empty);
+    } else if (!result.visible.length) {
+      listSection.appendChild(el('p', 'ab-empty', '条件に合う能力がありません。'));
+    } else {
+      var ul = el('ul', 'ab-ability-list');
+      result.visible.slice(0, ab.limit).forEach(function (row) {
+        var highlighted = ab.selected.has(row.group.key) ||
+          (row.child && ab.selected.has(row.child.key));
+        var li = el('li', 'ab-ability-item' + (highlighted ? ' highlighted' : ''));
+        li.appendChild(abAbilityRow(row.group, row.child, ownedCounts, result.reasonsByKey));
+        ul.appendChild(li);
+      });
+      listSection.appendChild(ul);
+      if (result.visible.length > ab.limit) {
+        var more = el('button', 'btn ab-more-btn',
+          'さらに表示（残り ' + (result.visible.length - ab.limit) + ' 件）');
+        more.type = 'button';
+        more.addEventListener('click', function () {
+          ab.limit += 60; renderAbilityView();
+        });
+        listSection.appendChild(more);
+      }
+    }
+    main.appendChild(listSection);
+
+    main.appendChild(abStepHead(3, '秘伝モンスターを探す',
+      '選んだ能力を持つロード記録を、未習得・他習得の数で比べます', 'ab-section-3'));
+    var monsterSection = el('section', 'ab-monster-section');
+    monsterSection.appendChild(el('p', 'ab-dim ab-selected-label',
+      '選んだ能力' + (ab.selected.size ? '（' + ab.selected.size + '件）' : '')));
+    if (ab.selected.size === 0) {
+      monsterSection.appendChild(el('p', 'ab-dim',
+        'まだ能力を選んでいません。②能力一覧で能力を選んでください。'));
+    } else {
+      var selectedChips = el('div', 'chips');
+      ab.selected.forEach(function (name, key) {
+        var b = el('button', 'chip selected', name + ' ×');
+        b.type = 'button';
+        b.addEventListener('click', function () { abToggleSelected(key, name); });
+        selectedChips.appendChild(b);
+      });
+      var clearSel = el('button', 'btn small', 'クリア');
+      clearSel.type = 'button';
+      clearSel.addEventListener('click', function () {
+        ab.selected = new Map(); renderAbilityView();
+      });
+      selectedChips.appendChild(clearSel);
+      monsterSection.appendChild(selectedChips);
+    }
+
+    var lordColorRow = abFilterRow('ロード秘伝の色');
+    lordColorRow.chips.appendChild(chip('全色', ab.lordColorFilter.size === 0, function () {
+      ab.lordColorFilter = new Set(); renderAbilityView();
+    }));
+    AB.LORD_HIDEN_COLORS.forEach(function (color) {
+      lordColorRow.chips.appendChild(chip(
+        color.label + '（' + color.shortName + '）',
+        ab.lordColorFilter.has(color.value), function () {
+          ab.lordColorFilter = abToggleSet(ab.lordColorFilter, color.value);
+          renderAbilityView();
+        }, { dot: color.hex }));
+    });
+    monsterSection.appendChild(lordColorRow);
+
+    monsterSection.appendChild(abSearchButton('秘伝モンスターを検索',
+      unappliedMonster, function () {
+        ab.appliedMonster = {
+          selected: new Map(ab.selected),
+          lordColorFilter: new Set(ab.lordColorFilter)
+        };
+        ab.recordAbilityViews = new Map();
+        ab.recordAbilityDetail = null;
+        renderAbilityView();
+        var sec = document.getElementById('ab-section-3');
+        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, ab.selected.size === 0));
+
+    if (ab.selected.size === 0) {
+      monsterSection.appendChild(el('p', 'ab-empty',
+        '能力を選ぶと、その能力を持つ秘伝モンスター（ロード記録）を探せます。'));
+    } else if (!ab.appliedMonster || ab.appliedMonster.selected.size === 0) {
+      monsterSection.appendChild(el('p', 'ab-empty',
+        '「秘伝モンスターを検索」を押すと、合致するロード記録（未習得・他習得）が出ます。'));
+    } else {
+      var appliedColors = AB.LORD_HIDEN_COLORS.filter(function (c) {
+        return ab.appliedMonster.lordColorFilter.has(c.value);
+      });
+      monsterSection.appendChild(el('p', 'ab-dim ab-result-note',
+        '合致が多い順（検索時点の選択 ' + ab.appliedMonster.selected.size + ' 件中' +
+        (appliedColors.length
+          ? '・ロード秘伝 ' + appliedColors.map(function (c) {
+              return c.label + '（' + c.shortName + '）';
+            }).join('／') + 'のみ'
+          : '') + '）' +
+        (unappliedMonster ? '・条件を変えたら「秘伝モンスターを検索」で反映されます' : '')));
+      var matching = abMatchingRecords();
+      if (!matching.length) {
+        monsterSection.appendChild(el('p', 'ab-empty',
+          ab.appliedMonster.lordColorFilter.size
+            ? '選んだロード秘伝の色で、選択した能力を1つでも持つロード記録はありません。'
+            : '選択した能力を1つでも持つロード記録はありません。'));
+      } else {
+        var records = el('div', 'card-list ab-record-list');
+        matching.forEach(function (entry) { records.appendChild(abRecordCard(entry)); });
+        monsterSection.appendChild(records);
+      }
+    }
+    main.appendChild(monsterSection);
+    root.appendChild(main);
+
+    if (ab.selected.size > 0 && !ab.monsterVisible) {
+      var fab = el('button', 'fab ab-jump-fab',
+        '秘伝モンスターを探す（' + ab.selected.size + '件）↓');
+      fab.type = 'button';
+      fab.addEventListener('click', function () {
+        var sec = document.getElementById('ab-section-3');
+        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      root.appendChild(fab);
+    }
+    var section3 = document.getElementById('ab-section-3');
+    if (section3 && 'IntersectionObserver' in window) {
+      if (ab.observer) ab.observer.disconnect();
+      ab.observer = new IntersectionObserver(function (entries) {
+        var visible = entries[0] && entries[0].isIntersecting;
+        if (visible !== ab.monsterVisible) {
+          ab.monsterVisible = visible;
+          var fabEl = root.querySelector('.ab-jump-fab');
+          if (fabEl) fabEl.hidden = visible || ab.selected.size === 0;
+        }
+      }, { threshold: 0.05 });
+      ab.observer.observe(section3);
+    }
+    if (activeId) {
+      var restored = document.getElementById(activeId);
+      if (restored && (activeId === 'ab-set-name' || activeId === 'ab-rename')) {
+        restored.focus();
+      }
+    }
+  }
+
   // ---------- 初期化 ----------
+  var tabScrollY = { individuals: 0, lords: 0, ability: 0 };
   function switchTab(tab) {
+    if (ui.tab && ui.tab !== tab) tabScrollY[ui.tab] = window.scrollY;
     ui.tab = tab;
     document.getElementById('tab-individuals').classList.toggle('active', tab === 'individuals');
     document.getElementById('tab-lords').classList.toggle('active', tab === 'lords');
+    document.getElementById('tab-ability').classList.toggle('active', tab === 'ability');
     document.getElementById('view-individuals').hidden = tab !== 'individuals';
     document.getElementById('view-lords').hidden = tab !== 'lords';
+    document.getElementById('view-ability').hidden = tab !== 'ability';
     document.getElementById('search-row-individuals').hidden = tab !== 'individuals';
     document.getElementById('search-row-lords').hidden = tab !== 'lords';
     document.getElementById('btn-ocr-individual').hidden = tab !== 'individuals';
     document.getElementById('btn-ocr-lord').hidden = tab !== 'lords';
     document.getElementById('btn-add-individual').hidden = tab !== 'individuals';
     document.getElementById('btn-add-lord').hidden = tab !== 'lords';
+    // 能力検索は選択・結果を残したまま戻れるよう、スクロール位置も戻す
+    if (tab === 'ability') {
+      renderAbilityView();
+      window.scrollTo(0, ab.scrollY || tabScrollY.ability || 0);
+    } else if (tabScrollY[tab]) {
+      window.scrollTo(0, tabScrollY[tab]);
+    }
   }
   function renderViewMode() {
     document.querySelectorAll('.view-mode-segmented button').forEach(function (b) {
@@ -2521,12 +3812,14 @@
     renderViewMode();
     renderIndividuals();
     renderLords();
+    renderAbilityView();
     refreshSecretNameDatalist();
     updateStorageInfo();
     refreshFilterChrome();
 
     document.getElementById('tab-individuals').addEventListener('click', function () { switchTab('individuals'); });
     document.getElementById('tab-lords').addEventListener('click', function () { switchTab('lords'); });
+    document.getElementById('tab-ability').addEventListener('click', function () { switchTab('ability'); });
     document.querySelectorAll('.view-mode-segmented button').forEach(function (b) {
       b.addEventListener('click', function () {
         state.settings.viewMode = b.getAttribute('data-mode');
