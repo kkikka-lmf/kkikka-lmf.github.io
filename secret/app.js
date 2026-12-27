@@ -641,7 +641,7 @@
       nobleStars: sum.nobleStars, lordStars: sum.lordStars
     };
     try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
-    location.href = '../compat/';
+    location.href = '../compat/?v=20261227';
   }
   function compatButton(record, isLord, cls) {
     var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
