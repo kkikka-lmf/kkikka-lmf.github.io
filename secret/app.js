@@ -362,6 +362,53 @@
   function isFilterActive(f, defaults) {
     return JSON.stringify(f) !== JSON.stringify(defaults);
   }
+  // 長い秘伝名の改行（Muse版と同じ）: 表示幅の目安（全角=1、半角≒0.58）
+  function hidenNameWeight(text) {
+    var weight = 0;
+    String(text).split('').forEach(function (ch) {
+      var code = ch.charCodeAt(0);
+      weight += code < 0x2000 ? (ch === ' ' ? 0.3 : 0.58) : 1;
+    });
+    return weight;
+  }
+  // 2行に分けるときは単語の切れ目で分け、2行の長さがなるべく揃う位置で切る。
+  // 例: ワールドモンスターズ杯 → ワールド／モンスターズ杯
+  function splitHidenName(name) {
+    var chunks = [name];
+    try {
+      var segmenter = new Intl.Segmenter('ja', { granularity: 'word' });
+      chunks = Array.from(segmenter.segment(name)).map(function (part) { return part.segment; });
+    } catch (e) { chunks = [name]; }
+    var attachToPrev = /^[の・ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ）」』]$/;
+    var merged = [];
+    chunks.forEach(function (chunk) {
+      var prev = merged[merged.length - 1];
+      if (prev !== undefined && (attachToPrev.test(chunk) || chunk === 'ズ')) {
+        merged[merged.length - 1] = prev + chunk;
+      } else {
+        merged.push(chunk);
+      }
+    });
+    if (merged.length >= 2) {
+      var best = null, bestScore = Infinity;
+      for (var i = 1; i < merged.length; i++) {
+        var first = merged.slice(0, i).join('');
+        var second = merged.slice(i).join('');
+        var w1 = hidenNameWeight(first), w2 = hidenNameWeight(second);
+        var score = Math.max(w1, w2) + (w1 < 2 ? 2 : 0) + (w2 < 2 ? 2 : 0);
+        if (score < bestScore) { bestScore = score; best = [first, second]; }
+      }
+      if (best) return best;
+    }
+    var chars = String(name).split('');
+    var cut = Math.ceil(chars.length / 2);
+    while (cut < chars.length - 1 && attachToPrev.test(chars[cut] || '')) cut += 1;
+    return [chars.slice(0, cut).join(''), chars.slice(cut).join('')];
+  }
+  // 少し長い名前は1行のまま文字を小さく、とても長い名前は切れ目で2行に分ける
+  function hidenNameLines(name) {
+    return hidenNameWeight(name) >= 10 ? splitHidenName(name) : [name];
+  }
 
   var Pure = {
     uid: uid, fmtNum: fmtNum, summaryOf: summaryOf, matchesIndividual: matchesIndividual,
@@ -370,7 +417,8 @@
     normalizeIndividual: normalizeIndividual, normalizeLord: normalizeLord, normalizeSecret: normalizeSecret,
     serializeData: serializeData, parseImport: parseImport,
     defaultIndividualFilter: defaultIndividualFilter, defaultLordFilter: defaultLordFilter,
-    isFilterActive: isFilterActive, STORAGE_KEY: STORAGE_KEY
+    isFilterActive: isFilterActive, hidenNameLines: hidenNameLines,
+    hidenNameWeight: hidenNameWeight, STORAGE_KEY: STORAGE_KEY
   };
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports) module.exports = Pure;
@@ -499,7 +547,13 @@
     card.setAttribute('data-cat', sec.category);
     card.appendChild(el('span', 'sec-wm', sec.category));
     var label = sec.name + (sec.count > 1 ? ' ×' + sec.count : '');
-    card.appendChild(el('span', 'sec-name', label));
+    var nameEl = el('span', 'sec-name');
+    var lines = hidenNameLines(label);
+    var longest = Math.max.apply(null, lines.map(hidenNameWeight));
+    // カード幅（cqw）に合わせて、はみ出さない文字サイズにする（上限は通常サイズ）
+    nameEl.style.fontSize = 'min(11px, calc(92cqw / ' + longest.toFixed(2) + '))';
+    lines.forEach(function (line) { nameEl.appendChild(el('span', 'sec-name-line', line)); });
+    card.appendChild(nameEl);
     if (withStars) card.appendChild(starsHtml(sec.stars));
     return card;
   }
