@@ -9,7 +9,7 @@ const ALL_SPECIES = SP.map((_, i) => i);
 const ALL_COLORS = D.colors.map((_, i) => i);
 const ALL_TYPES = D.types.map((_, i) => i);
 // 種族の表示順はMuse版（ゲーム内主血統一覧）と同じ順。データindexとは別に表示・同値の並びだけこの順にする。
-const DISPLAY_ORDER = ['ピクシー','ドラゴン','ケンタウロス','ヘンガー','ゴーレム','ディノ','アローヘッド','ライガー','ハム','ガリ','グジラ','ニャー','ヒノトリ','スエゾー','モッチー','ジョーカー','ネンドロ','ゲル','ウンディーネ','プラント','モノリス','ワーム','ナーガ','カワズモー','キュービ','シンリュウ','デュラハン','ユグドラシル','キジン','メタルナー','ゴースト','イルミネ','アーク','ザン'].map(x => SP_IDX[x]);
+const DISPLAY_ORDER = ['ピクシー','ドラゴン','ケンタウロス','ヘンガー','ゴーレム','ディノ','デュラハン','アローヘッド','ライガー','ハム','ガリ','グジラ','ニャー','ヒノトリ','スエゾー','モッチー','ジョーカー','ネンドロ','ゲル','ウンディーネ','プラント','モノリス','ワーム','ナーガ','カワズモー','キュービ','メタルナー','ユグドラシル','シンリュウ','キジン','ゴースト','イルミネ','アーク','ザン'].map(x => SP_IDX[x]);
 const ORDER_POS = Object.fromEntries(DISPLAY_ORDER.map((sp, i) => [sp, i]));
 const byDisplayOrder = (a, b) => ORDER_POS[a] - ORDER_POS[b];
 
@@ -1360,7 +1360,7 @@ function openSecretSheet() {
   $('#picker-reset').hidden = true;
   if (!secretSheet.length) {
     $('#picker-filters').innerHTML = '<p class="hint sheet-note">秘伝記録にまだ個体がありません。先に秘伝記録で登録してください。</p>'
-      + '<a class="btn small secret-go-link" href="../secret/?v=20261227">秘伝記録を開く</a>';
+      + '<a class="btn small secret-go-link" href="../secret/?v=20261228">秘伝記録を開く</a>';
   } else {
     $('#picker-filters').innerHTML = '<p class="hint sheet-note">選ぶと、その個体の血統3つ（本人・伝授元2体）が父側3枠に固定され、共通秘伝と星数がボーナスに入ります。</p>'
       + '<div class="secret-pick-list">' + secretSheet.map((p, i) => {

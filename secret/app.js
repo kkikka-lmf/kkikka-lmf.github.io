@@ -248,7 +248,7 @@
   var COLOR_ENUM = { red: '赤', blue: '青', yellow: '黄', green: '緑', white: '白', black: '黒' };
   var KIND_ENUM = { rare: 'レア', noble: 'ノーブル', lord: 'ロード' };
   function normalizeSpeciesValue(v) {
-    if (typeof v === 'number' && DATA.SPECIES_ORDER[v]) return DATA.SPECIES_ORDER[v];
+    if (typeof v === 'number' && DATA.SPECIES_INDEX_ORDER[v]) return DATA.SPECIES_INDEX_ORDER[v];
     return DATA.SPECIES_ORDER.indexOf(v) >= 0 ? v : String(v || '');
   }
   // 写真は data URL のほか、Muse版形式の photoBase64 / photo:{dataBase64,mimeType} も受ける。
@@ -656,7 +656,7 @@
       nobleStars: sum.nobleStars, lordStars: sum.lordStars
     };
     try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
-    location.href = '../compat/?v=20261227';
+    location.href = '../compat/?v=20261228';
   }
   function compatButton(record, isLord, cls) {
     var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
@@ -2532,7 +2532,7 @@
     if (AB || abDataLoading) return;
     abDataLoading = true;
     var script = document.createElement('script');
-    script.src = 'ability-data.js?v=20261227b';
+    script.src = 'ability-data.js?v=20261228';
     script.onload = function () {
       AB = global.AbilityData || null;
       abDataLoading = false;
@@ -3190,7 +3190,8 @@
 
       picker.appendChild(el('p', 'ab-dim', '種族（アイコンで選択、モン類は自動で付きます）'));
       var grid = el('div', 'species-filter-grid');
-      AB.SPECIES.forEach(function (speciesName, i) {
+      DATA.SPECIES_ORDER.forEach(function (speciesName) {
+        var i = AB.SPECIES.indexOf(speciesName);
         var b = el('button', 'species-chip' + (ab.targetSpecies === i ? ' selected' : ''));
         b.type = 'button';
         var icon = speciesIcon(speciesName);
