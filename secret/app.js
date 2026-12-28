@@ -168,7 +168,8 @@
   }
   // 並び順（Muse版と同じ）: 手動順／総合力順／血統順／ボーナス値順／大会秘伝数順／
   // 更新順／秘伝数順（ロードは保持能力数順）／星数順。
-  // 手動順は保存されている順（登録順）。WEB版に長押し並べ替えは無い。
+  // 手動順は保存されている順。長押しドラッグで配列自体を並べ替えて保存するので、
+  // JSON書き出し／読み込みでも並び順がそのまま保たれる。
   // 同点は手動順（元の並び）を保つ。更新順だけ同点は新しい記録を先にする。
   function sortRecords(list, sortKey, scope, isLord) {
     var arr = list.map(function (record, index) { return { record: record, index: index }; });
@@ -191,6 +192,20 @@
   }
   function sortLords(list, sortKey, scope) {
     return sortRecords(list, sortKey === 'hidenCount' ? 'abilities' : sortKey, scope, true);
+  }
+  // 長押しドラッグ並べ替え: idの記録をnewIndexの位置へ移した新しい配列を返す。
+  // 元の配列は変えない。idが無ければ元の並びのまま。
+  function moveRecord(list, id, newIndex) {
+    var arr = (list || []).slice();
+    var from = -1;
+    for (var i = 0; i < arr.length; i++) {
+      if (String(arr[i].id) === String(id)) { from = i; break; }
+    }
+    if (from < 0) return arr;
+    var record = arr.splice(from, 1)[0];
+    var to = Math.max(0, Math.min(arr.length, Math.round(newIndex) || 0));
+    arr.splice(to, 0, record);
+    return arr;
   }
   // ボスモン絞り込み候補（Muse版と同じ）: 既知6種＋記録に現れた名前を、
   // 持つ個体数（本人・伝授元のどこかに付いている個体を1体と数える）の多い順に並べる。
@@ -458,6 +473,7 @@
   var Pure = {
     uid: uid, fmtNum: fmtNum, summaryOf: summaryOf, matchesIndividual: matchesIndividual,
     sortIndividuals: sortIndividuals, sortLords: sortLords, sortMetric: sortMetric, matchesLord: matchesLord,
+    moveRecord: moveRecord,
     bossOptions: bossOptions, categoryOptions: categoryOptions, foldSearch: foldSearch,
     normalizeIndividual: normalizeIndividual, normalizeLord: normalizeLord, normalizeSecret: normalizeSecret,
     serializeData: serializeData, parseImport: parseImport,
@@ -599,6 +615,167 @@
       if (menu) menu.hidden = true;
     });
   }
+
+  // ---------- 長押しドラッグ並べ替え（Muse版と同じ） ----------
+  // 手動順で、検索・絞り込み中でないときだけ有効。約400ms長押しでドラッグ開始し、
+  // 判定前に大きく動いたらスクロール扱いで取り消す。画面端では自動スクロールする。
+  // 並び順は記録の配列自体を入れ替えて保存する（JSON往復でも順が保たれる）。
+  var reorderDrag = null; // ドラッグ中（または長押し判定待ち）の状態
+  var reorderSuppressClickUntil = 0;
+  function reorderNote(tab, filtering) {
+    var note = document.getElementById('reorder-note-' + tab);
+    if (!note) return;
+    var manual = sortSettings[tab].key === 'manual';
+    var hasRecords = (tab === 'lords' ? state.lords : state.individuals).length > 1;
+    if (!hasRecords || (manual && !filtering)) { note.hidden = true; return; }
+    note.hidden = false;
+    note.textContent = filtering
+      ? '検索・絞り込み中は長押し並べ替えできません'
+      : '長押し並べ替えは手動順のときだけできます';
+  }
+  function attachReorder(card, tab, recordId, enabled) {
+    if (!enabled) return;
+    card.classList.add('reorderable');
+    card.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+    card.addEventListener('click', function (ev) {
+      if (Date.now() < reorderSuppressClickUntil) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }, true);
+    card.addEventListener('pointerdown', function (ev) {
+      if (reorderDrag) return;
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      if (ev.target.closest('button, input, select, textarea, a, label, [contenteditable]')) return;
+      var pending = {
+        card: card, tab: tab, id: recordId, pointerId: ev.pointerId,
+        startX: ev.clientX, startY: ev.clientY, lastY: ev.clientY,
+        active: false, placeholder: null, offsetY: 0, raf: 0, timer: 0
+      };
+      reorderDrag = pending;
+      pending.timer = setTimeout(function () { activateReorder(pending); }, 400);
+    });
+    card.addEventListener('pointermove', function (ev) {
+      var d = reorderDrag;
+      if (!d || d.card !== card || ev.pointerId !== d.pointerId) return;
+      d.lastY = ev.clientY;
+      if (!d.active) {
+        // 長押し判定前に大きく動いたらスクロール扱い
+        if (Math.abs(ev.clientX - d.startX) > 10 || Math.abs(ev.clientY - d.startY) > 10) {
+          cancelReorder();
+        }
+        return;
+      }
+      ev.preventDefault();
+      positionReorderCard(d);
+      updateReorderPlaceholder(d);
+    });
+    card.addEventListener('pointerup', function (ev) {
+      var d = reorderDrag;
+      if (!d || d.card !== card || ev.pointerId !== d.pointerId) return;
+      if (d.active) finishReorder(d);
+      else cancelReorder();
+    });
+    card.addEventListener('pointercancel', function (ev) {
+      var d = reorderDrag;
+      if (!d || d.card !== card || ev.pointerId !== d.pointerId) return;
+      if (d.active) abortReorder(d);
+      else cancelReorder();
+    });
+  }
+  function activateReorder(d) {
+    if (reorderDrag !== d) return;
+    var card = d.card;
+    var rect = card.getBoundingClientRect();
+    var placeholder = el('div', 'reorder-placeholder');
+    placeholder.style.height = rect.height + 'px';
+    card.parentNode.insertBefore(placeholder, card);
+    d.placeholder = placeholder;
+    d.offsetY = d.lastY - rect.top;
+    d.active = true;
+    card.classList.add('dragging');
+    card.style.width = rect.width + 'px';
+    card.style.left = rect.left + 'px';
+    card.style.top = rect.top + 'px';
+    try { card.setPointerCapture(d.pointerId); } catch (e) {}
+    if (navigator.vibrate) navigator.vibrate(10);
+    closeSortMenus();
+    var tick = function () {
+      if (reorderDrag !== d || !d.active) return;
+      // 画面端の自動スクロール
+      var edge = 90, speed = 0;
+      if (d.lastY < edge) speed = -Math.ceil((edge - d.lastY) / 6);
+      else if (d.lastY > window.innerHeight - edge) {
+        speed = Math.ceil((d.lastY - (window.innerHeight - edge)) / 6);
+      }
+      if (speed) {
+        window.scrollBy(0, speed);
+        positionReorderCard(d);
+        updateReorderPlaceholder(d);
+      }
+      d.raf = requestAnimationFrame(tick);
+    };
+    d.raf = requestAnimationFrame(tick);
+  }
+  function positionReorderCard(d) {
+    d.card.style.top = (d.lastY - d.offsetY) + 'px';
+  }
+  function updateReorderPlaceholder(d) {
+    var list = d.card.parentNode;
+    if (!list || !d.placeholder) return;
+    var siblings = Array.prototype.filter.call(list.children, function (c) {
+      return c !== d.card && c !== d.placeholder && c.classList.contains('card');
+    });
+    var before = null;
+    for (var i = 0; i < siblings.length; i++) {
+      var r = siblings[i].getBoundingClientRect();
+      if (d.lastY < r.top + r.height / 2) { before = siblings[i]; break; }
+    }
+    if (before) list.insertBefore(d.placeholder, before);
+    else list.appendChild(d.placeholder);
+  }
+  function cleanupReorder(d) {
+    clearTimeout(d.timer);
+    if (d.raf) cancelAnimationFrame(d.raf);
+    if (d.placeholder && d.placeholder.parentNode) {
+      d.placeholder.parentNode.removeChild(d.placeholder);
+    }
+    d.card.classList.remove('dragging');
+    d.card.style.width = '';
+    d.card.style.left = '';
+    d.card.style.top = '';
+    reorderDrag = null;
+  }
+  function cancelReorder() {
+    if (reorderDrag && !reorderDrag.active) cleanupReorder(reorderDrag);
+  }
+  function abortReorder(d) {
+    reorderSuppressClickUntil = Date.now() + 350;
+    cleanupReorder(d);
+  }
+  function finishReorder(d) {
+    var list = d.card.parentNode;
+    var newIndex = 0;
+    if (list && d.placeholder) {
+      var children = Array.prototype.slice.call(list.children);
+      for (var i = 0; i < children.length; i++) {
+        if (children[i] === d.placeholder) break;
+        if (children[i] !== d.card && children[i].classList.contains('card')) newIndex++;
+      }
+    }
+    var tab = d.tab, id = d.id;
+    reorderSuppressClickUntil = Date.now() + 350;
+    cleanupReorder(d);
+    if (tab === 'lords') state.lords = moveRecord(state.lords, id, newIndex);
+    else state.individuals = moveRecord(state.individuals, id, newIndex);
+    saveState();
+    if (tab === 'lords') renderLords();
+    else renderIndividuals();
+  }
+  // ドラッグ中は画面スクロールに取られないようにする
+  document.addEventListener('touchmove', function (ev) {
+    if (reorderDrag && reorderDrag.active) ev.preventDefault();
+  }, { passive: false });
 
   // ---------- DOM小物 ----------
   function el(tag, cls, text) {
@@ -773,7 +950,7 @@
       nobleStars: sum.nobleStars, lordStars: sum.lordStars
     };
     try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
-    location.href = '../compat/?v=20261228';
+    location.href = '../compat/?v=20261228c';
   }
   function compatButton(record, isLord, cls) {
     var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
@@ -802,6 +979,7 @@
     var filtering = isFilterActive(ui.indApplied, defaultIndividualFilter());
     countEl.hidden = !filtering;
     if (filtering) countEl.textContent = filtered.length + '体を表示中';
+    reorderNote('individuals', filtering);
 
     if (!state.individuals.length) {
       var empty = el('div', 'empty-state');
@@ -823,7 +1001,12 @@
       list.appendChild(none);
       return;
     }
-    filtered.forEach(function (ind) { list.appendChild(individualCard(ind)); });
+    var reorderable = sortSettings.individuals.key === 'manual' && !filtering;
+    filtered.forEach(function (ind) {
+      var card = individualCard(ind);
+      attachReorder(card, 'individuals', ind.id, reorderable);
+      list.appendChild(card);
+    });
   }
   function individualCard(ind) {
     var mode = state.settings.viewMode;
@@ -909,6 +1092,7 @@
     var filtering = isFilterActive(ui.lordApplied, defaultLordFilter());
     countEl.hidden = !filtering;
     if (filtering) countEl.textContent = filtered.length + '件を表示中';
+    reorderNote('lords', filtering);
 
     if (!state.lords.length) {
       var empty = el('div', 'empty-state');
@@ -928,7 +1112,12 @@
       list.appendChild(none);
       return;
     }
-    filtered.forEach(function (lord) { list.appendChild(lordCard(lord)); });
+    var reorderable = sortSettings.lords.key === 'manual' && !filtering;
+    filtered.forEach(function (lord) {
+      var card = lordCard(lord);
+      attachReorder(card, 'lords', lord.id, reorderable);
+      list.appendChild(card);
+    });
   }
   function abilityKindClass(a) {
     if (/フォイル$/.test(a)) return 'foil';
@@ -2620,7 +2809,7 @@
     if (AB || abDataLoading) return;
     abDataLoading = true;
     var script = document.createElement('script');
-    script.src = 'ability-data.js?v=20261228';
+    script.src = 'ability-data.js?v=20261228c';
     script.onload = function () {
       AB = global.AbilityData || null;
       abDataLoading = false;
