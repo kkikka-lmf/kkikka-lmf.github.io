@@ -950,7 +950,7 @@
       nobleStars: sum.nobleStars, lordStars: sum.lordStars
     };
     try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
-    location.href = '../compat/?v=20261228c';
+    location.href = '../compat/?v=20261228d';
   }
   function compatButton(record, isLord, cls) {
     var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
@@ -2809,7 +2809,7 @@
     if (AB || abDataLoading) return;
     abDataLoading = true;
     var script = document.createElement('script');
-    script.src = 'ability-data.js?v=20261228c';
+    script.src = 'ability-data.js?v=20261228d';
     script.onload = function () {
       AB = global.AbilityData || null;
       abDataLoading = false;
