@@ -5,6 +5,7 @@
   var DATA = global.SecretData;
   var STORAGE_KEY = 'lmf-secret-web-v1';
   var COMPAT_HANDOFF_KEY = 'lmfCompat.fromSecret.v1'; // 相性検索への受け渡し
+  var SORT_STORAGE_KEY = 'lmf-secret-web-sort-v1'; // 並び替えの記憶（個体・ロード別々）
 
   // ---------- 純粋ロジック(テスト可能) ----------
   function uid() {
@@ -63,7 +64,7 @@
   function defaultIndividualFilter() {
     return {
       search: '', scope: 'all', boss: '', nora: [], noraMode: 'AND',
-      cats: [], ranks: [], kinds: [], colors: [], species: [], sort: 'updatedDesc'
+      cats: [], ranks: [], kinds: [], colors: [], species: []
     };
   }
   function scopedSecrets(ind, f) {
@@ -114,52 +115,82 @@
     if (f.species.length && f.species.indexOf(ind.species) < 0) return false;
     return true;
   }
-  // 同点のときはMuse版と同じく新しい記録（idが大きい方）を先にする。
+  // 同点のときはMuse版と同じく新しい記録（idが大きい方）を先にする（更新順のみ）。
   // WEB版のidは文字列もあるため、数値同士は数値で、それ以外は文字列で比べる。
   function byIdDesc(a, b) {
     var na = Number(a.id), nb = Number(b.id);
     if (isFinite(na) && isFinite(nb) && String(a.id).trim() !== '' && String(b.id).trim() !== '') return nb - na;
     return String(b.id).localeCompare(String(a.id));
   }
-  // 並び順はMuse版と同じ4種: 更新が新しい順／種族順／秘伝が多い順／星数が多い順
-  function sortIndividuals(list, sortKey) {
-    var arr = list.slice();
-    var total = function (ind) {
-      return (ind.hiden || []).length +
-        (ind.sources || []).reduce(function (n, s) { return n + (s.hiden || []).length; }, 0);
-    };
-    var speciesIndex = function (ind) {
-      var i = DATA.SPECIES_ORDER.indexOf(ind.species);
-      return i < 0 ? DATA.SPECIES_ORDER.length : i;
-    };
+  // ノーブル星数合計→ボーナス換算（相性検索と同じ表。ロード星も同じ表を使う仮定）
+  var NOBLE_BONUS = [0, 8.5, 14, 20, 25.5, 31.5, 37, 43, 48.5, 54.5, 60, 66, 71.5, 77.5, 83, 89, 94.5, 100.5, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 126, 128, 134, 140, 146, 152, 158, 164, 170];
+  // 並び替えの数え方: scope='body' は本人の秘伝だけ、'all' は本人＋伝授元2体分。
+  function sortMetric(record, sortKey, scope, isLord) {
+    var bodies = scope === 'body' ? [record.hiden || []] : bodiesOf(record);
+    var i;
     switch (sortKey) {
-      case 'species':
-        arr.sort(function (a, b) { return speciesIndex(a) - speciesIndex(b) || byIdDesc(a, b); }); break;
+      case 'power': return Number(record.totalPower) || 0;
+      case 'species': {
+        i = DATA.SPECIES_ORDER.indexOf(record.species);
+        return i < 0 ? DATA.SPECIES_ORDER.length : i;
+      }
+      case 'updated': return Number(record.updatedAt) || 0;
+      case 'abilities': return (record.abilities || []).length;
       case 'hidenCount':
-        arr.sort(function (a, b) { return total(b) - total(a) || byIdDesc(a, b); }); break;
+        return bodies.reduce(function (n, h) { return n + h.length; }, 0);
+      case 'tournament': {
+        var count = 0;
+        bodies.forEach(function (h) {
+          h.forEach(function (sec) { if (sec.category === '大会') count++; });
+        });
+        return count;
+      }
       case 'stars':
-        arr.sort(function (a, b) {
-          return (b.stars == null ? -1 : b.stars) - (a.stars == null ? -1 : a.stars) || byIdDesc(a, b);
-        }); break;
-      default: // updatedDesc（更新が新しい順）
-        arr.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0) || byIdDesc(a, b); });
+      case 'bonus': {
+        var stars = 0;
+        bodies.forEach(function (h) {
+          h.forEach(function (sec) {
+            if (sec.category === 'ノーブル' || sec.category === 'ロード') stars += Number(sec.stars) || 0;
+          });
+        });
+        // 秘伝として記録が無く星数だけ入っている記録は、その星数を使う
+        if (!stars && record.stars != null) stars = Number(record.stars) || 0;
+        if (sortKey === 'stars') return stars;
+        var bonus = NOBLE_BONUS[Math.max(0, Math.min(36, stars))] || 0;
+        if (scope !== 'body') {
+          var sum = summaryOf(record);
+          bonus += sum.common3 * 12.5 + sum.common2 * 5;
+        }
+        return bonus;
+      }
+      default: return 0;
     }
-    return arr;
   }
-  // ロード記録の並び順もMuse版と同じ3種: 更新が新しい順／星数が多い順／保持能力が多い順
-  function sortLords(list, sortKey) {
-    var arr = list.slice();
-    switch (sortKey) {
-      case 'starsDesc':
-        arr.sort(function (a, b) {
-          return (b.stars == null ? -1 : b.stars) - (a.stars == null ? -1 : a.stars) || byIdDesc(a, b);
-        }); break;
-      case 'abilitiesDesc':
-        arr.sort(function (a, b) { return (b.abilities || []).length - (a.abilities || []).length || byIdDesc(a, b); }); break;
-      default: // updatedDesc
-        arr.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0) || byIdDesc(a, b); });
-    }
-    return arr;
+  // 並び順（Muse版と同じ）: 手動順／総合力順／血統順／ボーナス値順／大会秘伝数順／
+  // 更新順／秘伝数順（ロードは保持能力数順）／星数順。
+  // 手動順は保存されている順（登録順）。WEB版に長押し並べ替えは無い。
+  // 同点は手動順（元の並び）を保つ。更新順だけ同点は新しい記録を先にする。
+  function sortRecords(list, sortKey, scope, isLord) {
+    var arr = list.map(function (record, index) { return { record: record, index: index }; });
+    if (!sortKey || sortKey === 'manual') return list.slice();
+    arr.sort(function (a, b) {
+      var diff;
+      if (sortKey === 'species') {
+        diff = sortMetric(a.record, sortKey, scope, isLord) - sortMetric(b.record, sortKey, scope, isLord);
+      } else {
+        diff = sortMetric(b.record, sortKey, scope, isLord) - sortMetric(a.record, sortKey, scope, isLord);
+      }
+      if (diff) return diff;
+      if (sortKey === 'updated') return byIdDesc(a.record, b.record) || a.index - b.index;
+      return a.index - b.index;
+    });
+    return arr.map(function (x) { return x.record; });
+  }
+  function sortIndividuals(list, sortKey, scope) {
+    return sortRecords(list, sortKey, scope, false);
+  }
+  function sortLords(list, sortKey, scope) {
+    return sortRecords(list, sortKey === 'hidenCount' ? 'abilities' : sortKey, scope, true);
   }
   // ボスモン絞り込み候補（Muse版と同じ）: 既知6種＋記録に現れた名前を、
   // 持つ個体数（本人・伝授元のどこかに付いている個体を1体と数える）の多い順に並べる。
@@ -200,7 +231,7 @@
     return DATA.CATEGORIES.concat(extra);
   }
   function defaultLordFilter() {
-    return { search: '', abilities: [], abilityMode: 'AND', colors: [], stars: [], sort: 'updatedDesc' };
+    return { search: '', abilities: [], abilityMode: 'AND', colors: [], stars: [] };
   }
   function matchesLord(lord, f) {
     if (f.search) {
@@ -426,7 +457,7 @@
 
   var Pure = {
     uid: uid, fmtNum: fmtNum, summaryOf: summaryOf, matchesIndividual: matchesIndividual,
-    sortIndividuals: sortIndividuals, sortLords: sortLords, matchesLord: matchesLord,
+    sortIndividuals: sortIndividuals, sortLords: sortLords, sortMetric: sortMetric, matchesLord: matchesLord,
     bossOptions: bossOptions, categoryOptions: categoryOptions, foldSearch: foldSearch,
     normalizeIndividual: normalizeIndividual, normalizeLord: normalizeLord, normalizeSecret: normalizeSecret,
     serializeData: serializeData, parseImport: parseImport,
@@ -482,6 +513,92 @@
     indPanelOpen: false, lordPanelOpen: false, otherOpen: false
   };
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  // ---------- 並び替え（ソート） ----------
+  var SORT_OPTIONS_INDIVIDUALS = [
+    ['manual', '手動順'], ['power', '総合力順'], ['species', '血統順'],
+    ['bonus', 'ボーナス値順'], ['tournament', '大会秘伝数順'], ['updated', '更新順'],
+    ['hidenCount', '秘伝数順'], ['stars', '星数順']
+  ];
+  var SORT_OPTIONS_LORDS = [
+    ['manual', '手動順'], ['power', '総合力順'], ['species', '血統順'],
+    ['bonus', 'ボーナス値順'], ['tournament', '大会秘伝数順'], ['updated', '更新順'],
+    ['abilities', '保持能力数順'], ['stars', '星数順']
+  ];
+  var sortSettings = {
+    individuals: { key: 'manual', scope: 'all' },
+    lords: { key: 'manual', scope: 'all' }
+  };
+  function loadSortSettings() {
+    try {
+      var data = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) || 'null');
+      if (!data) return;
+      [['individuals', SORT_OPTIONS_INDIVIDUALS], ['lords', SORT_OPTIONS_LORDS]].forEach(function (pair) {
+        var saved = data[pair[0]] || {};
+        if (pair[1].some(function (o) { return o[0] === saved.key; })) {
+          sortSettings[pair[0]].key = saved.key;
+        }
+        if (saved.scope === 'body' || saved.scope === 'all') {
+          sortSettings[pair[0]].scope = saved.scope;
+        }
+      });
+    } catch (e) { /* 壊れていたら手動順から */ }
+  }
+  function saveSortSettings() {
+    try { localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(sortSettings)); } catch (e) {}
+  }
+  function sortLabel(tab) {
+    var options = tab === 'lords' ? SORT_OPTIONS_LORDS : SORT_OPTIONS_INDIVIDUALS;
+    var found = options.filter(function (o) { return o[0] === sortSettings[tab].key; })[0];
+    return found ? found[1] : '手動順';
+  }
+  function renderSortControls() {
+    [['individuals', SORT_OPTIONS_INDIVIDUALS, renderIndividuals],
+     ['lords', SORT_OPTIONS_LORDS, renderLords]].forEach(function (cfg) {
+      var tab = cfg[0], options = cfg[1], rerenderList = cfg[2];
+      var btn = document.getElementById('sort-btn-' + tab);
+      var menu = document.getElementById('sort-menu-' + tab);
+      if (!btn || !menu) return;
+      btn.textContent = '⇅ ' + sortLabel(tab);
+      menu.innerHTML = '';
+      options.forEach(function (pair) {
+        var selected = sortSettings[tab].key === pair[0];
+        var item = el('button', 'sort-menu-item' + (selected ? ' selected' : ''),
+          (selected ? '✓ ' : '') + pair[1]);
+        item.type = 'button';
+        item.addEventListener('click', function () {
+          sortSettings[tab].key = pair[0];
+          saveSortSettings();
+          menu.hidden = true;
+          renderSortControls();
+          rerenderList();
+        });
+        menu.appendChild(item);
+      });
+      var scopeRow = el('div', 'sort-scope-row');
+      scopeRow.appendChild(el('span', 'sort-scope-label', '数え方'));
+      var scopeSeg = el('span', 'segmented sort-scope-segmented');
+      [['body', '本人だけ'], ['all', '伝授元込み']].forEach(function (pair) {
+        var b = el('button', sortSettings[tab].scope === pair[0] ? 'active' : '', pair[1]);
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          sortSettings[tab].scope = pair[0];
+          saveSortSettings();
+          renderSortControls(); // メニューは開いたまま
+          rerenderList();
+        });
+        scopeSeg.appendChild(b);
+      });
+      scopeRow.appendChild(scopeSeg);
+      menu.appendChild(scopeRow);
+    });
+  }
+  function closeSortMenus() {
+    ['individuals', 'lords'].forEach(function (tab) {
+      var menu = document.getElementById('sort-menu-' + tab);
+      if (menu) menu.hidden = true;
+    });
+  }
 
   // ---------- DOM小物 ----------
   function el(tag, cls, text) {
@@ -680,7 +797,7 @@
     document.getElementById('tab-count-individuals').textContent = state.individuals.length;
     var filtered = sortIndividuals(
       state.individuals.filter(function (ind) { return matchesIndividual(ind, ui.indApplied); }),
-      ui.indApplied.sort);
+      sortSettings.individuals.key, sortSettings.individuals.scope);
     var countEl = document.getElementById('count-individuals');
     var filtering = isFilterActive(ui.indApplied, defaultIndividualFilter());
     countEl.hidden = !filtering;
@@ -787,7 +904,7 @@
     document.getElementById('tab-count-lords').textContent = state.lords.length;
     var filtered = sortLords(
       state.lords.filter(function (l) { return matchesLord(l, ui.lordApplied); }),
-      ui.lordApplied.sort);
+      sortSettings.lords.key, sortSettings.lords.scope);
     var countEl = document.getElementById('count-lords');
     var filtering = isFilterActive(ui.lordApplied, defaultLordFilter());
     countEl.hidden = !filtering;
@@ -1153,8 +1270,7 @@
     noraGroup.appendChild(noraChips);
     panel.appendChild(noraGroup);
 
-    var otherCount = f.cats.length + f.ranks.length + f.kinds.length + f.colors.length + f.species.length +
-      (f.sort !== 'updatedDesc' ? 1 : 0);
+    var otherCount = f.cats.length + f.ranks.length + f.kinds.length + f.colors.length + f.species.length;
     var toggle = el('button', 'other-toggle',
       (ui.otherOpen ? '▾ その他の絞り込み（閉じる）' : '▸ その他の絞り込み（開く）') +
       (!ui.otherOpen && otherCount ? '　選択中 ' + otherCount + '件' : ''));
@@ -1195,20 +1311,6 @@
       });
       spGroup.appendChild(chips);
       panel.appendChild(spGroup);
-      var sortGroup = el('div', 'filter-group');
-      sortGroup.appendChild(el('h3', null, '並び順'));
-      var sortSel = el('select', 'sort-select');
-      [['updatedDesc', '更新が新しい順'], ['species', '種族順'],
-       ['hidenCount', '秘伝が多い順'], ['stars', '星数が多い順']]
-        .forEach(function (pair) {
-          var opt = el('option', null, pair[1]);
-          opt.value = pair[0];
-          if (f.sort === pair[0]) opt.selected = true;
-          sortSel.appendChild(opt);
-        });
-      sortSel.addEventListener('change', function () { f.sort = sortSel.value; rerender(); });
-      sortGroup.appendChild(sortSel);
-      panel.appendChild(sortGroup);
     }
 
     var footer = el('div', 'filter-footer filter-footer-end');
@@ -1226,8 +1328,7 @@
     var f = ui.lordPending;
     function rerender() { renderLordFilterPanel(); refreshFilterChrome(); }
     var head = el('div', 'filter-head');
-    var condCount = f.abilities.length + f.colors.length + f.stars.length +
-      (f.sort !== 'updatedDesc' ? 1 : 0);
+    var condCount = f.abilities.length + f.colors.length + f.stars.length;
     head.appendChild(el('div', 'filter-title',
       '絞り込み' + (condCount ? '（' + condCount + '件の条件）' : '')));
     var headBtns = el('div', 'filter-head-btns');
@@ -1286,19 +1387,6 @@
       function (v) { return '★' + v; },
       function (v) { return { pink: v >= 4 }; });
 
-    var sortGroup = el('div', 'filter-group');
-    sortGroup.appendChild(el('h3', null, '並び順'));
-    var sortSel = el('select', 'sort-select');
-    [['updatedDesc', '更新が新しい順'], ['starsDesc', '星数が多い順'],
-     ['abilitiesDesc', '保持能力が多い順']].forEach(function (pair) {
-      var opt = el('option', null, pair[1]);
-      opt.value = pair[0];
-      if (f.sort === pair[0]) opt.selected = true;
-      sortSel.appendChild(opt);
-    });
-    sortSel.addEventListener('change', function () { f.sort = sortSel.value; rerender(); });
-    sortGroup.appendChild(sortSel);
-    panel.appendChild(sortGroup);
     // ロード側は最下部の検索ボタンなし（Muse版と同じ）
   }
 
@@ -3810,6 +3898,8 @@
   }
   function init() {
     loadState();
+    loadSortSettings();
+    renderSortControls();
     renderViewMode();
     renderIndividuals();
     renderLords();
@@ -3829,6 +3919,21 @@
         renderIndividuals();
         renderLords();
       });
+    });
+    ['individuals', 'lords'].forEach(function (tab) {
+      var btn = document.getElementById('sort-btn-' + tab);
+      var menu = document.getElementById('sort-menu-' + tab);
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var willOpen = menu.hidden;
+        closeSortMenus();
+        menu.hidden = !willOpen;
+      });
+      menu.addEventListener('click', function (ev) { ev.stopPropagation(); });
+    });
+    document.addEventListener('click', closeSortMenus);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeSortMenus();
     });
     document.getElementById('btn-ocr-individual').addEventListener('click', function () { openOcrModal('individual'); });
     document.getElementById('btn-ocr-lord').addEventListener('click', function () { openOcrModal('lord'); });
