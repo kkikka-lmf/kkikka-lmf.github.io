@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="icons/liger.jpg">
 <link rel="manifest" href="manifest.webmanifest">
 <!-- キャッシュ対策: CSS/JSを更新したら ?v= のバージョンを上げる -->
-<link rel="stylesheet" href="style.css?v=20261229a">
+<link rel="stylesheet" href="style.css?v=20261229b">
 </head>
 <body>
 <nav class="tabs" id="tabs" aria-label="画面切り替え">
@@ -42,7 +42,7 @@
       <button type="button" class="btn small secret-pick-btn" data-action="open-secret">秘伝記録から選ぶ</button>
       <span class="hint secret-note" id="search-secret-note" hidden></span>
     </div>
-    <details class="fold" id="search-slots-fold">
+    <details class="fold" id="search-slots-fold" open>
       <summary><span>枠ごとの条件・固定枠（任意）</span><span class="summary-note" id="search-slots-note"></span></summary>
       <p class="hint">一括絞り込みをタップすると全枠まとめて、枠をタップするとその枠だけ、色・種別（複数選択）と種族固定を選べます。</p>
       <div id="search-bulk"></div>
@@ -216,7 +216,7 @@
   </div>
 </div>
 
-<script src="data.js?v=20261229a"></script>
-<script src="app.js?v=20261229a"></script>
+<script src="data.js?v=20261229b"></script>
+<script src="app.js?v=20261229b"></script>
 </body>
 </html>
