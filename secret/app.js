@@ -146,10 +146,13 @@
         return count;
       }
       case 'stars':
+      case 'lordStars':
+      case 'nobleStars':
       case 'bonus': {
         // ボーナス値はノーブル星だけ（ロード星は閃き率用で相性に影響しない）。
-        // 星数順はタブの定義星（個体=ノーブル星、ロード=ロード星）で並べる。
-        var starCategory = (sortKey === 'stars' && isLord) ? 'ロード' : 'ノーブル';
+        // 星数順は両タブともノーブル星数順・ロード星数順を選べる。
+        // 従来キー 'stars' はタブの定義星（個体=ノーブル星、ロード=ロード星）のまま。
+        var starCategory = (sortKey === 'lordStars' || (sortKey === 'stars' && isLord)) ? 'ロード' : 'ノーブル';
         var stars = 0;
         bodies.forEach(function (h) {
           h.forEach(function (sec) {
@@ -158,8 +161,8 @@
         });
         // 秘伝として記録が無く星数だけ入っている記録は、その星数を使う
         // （ロード記録の星数はロード星なので、ボーナス値には使わない）
-        if (!stars && record.stars != null && !(sortKey === 'bonus' && isLord)) stars = Number(record.stars) || 0;
-        if (sortKey === 'stars') return stars;
+        if (!stars && record.stars != null && starCategory === (isLord ? 'ロード' : 'ノーブル') && !(sortKey === 'bonus' && isLord)) stars = Number(record.stars) || 0;
+        if (sortKey !== 'bonus') return stars;
         var bonus = NOBLE_BONUS[Math.max(0, Math.min(36, stars))] || 0;
         if (scope !== 'body') {
           var sum = summaryOf(record);
@@ -538,12 +541,12 @@
   var SORT_OPTIONS_INDIVIDUALS = [
     ['manual', '手動順'], ['power', '総合力順'], ['species', '血統順'],
     ['bonus', 'ボーナス値順'], ['tournament', '大会秘伝数順'], ['updated', '更新順'],
-    ['hidenCount', '秘伝数順'], ['stars', 'ノーブル星数順']
+    ['hidenCount', '秘伝数順'], ['stars', 'ノーブル星数順'], ['lordStars', 'ロード星数順']
   ];
   var SORT_OPTIONS_LORDS = [
     ['manual', '手動順'], ['power', '総合力順'], ['species', '血統順'],
     ['bonus', 'ボーナス値順'], ['tournament', '大会秘伝数順'], ['updated', '更新順'],
-    ['abilities', '保持能力数順'], ['stars', 'ロード星数順']
+    ['abilities', '保持能力数順'], ['nobleStars', 'ノーブル星数順'], ['stars', 'ロード星数順']
   ];
   var sortSettings = {
     individuals: { key: 'manual', scope: 'all' },
