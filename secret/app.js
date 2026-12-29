@@ -255,19 +255,102 @@
   function defaultLordFilter() {
     return { search: '', abilities: [], abilityMode: 'AND', colors: [], stars: [] };
   }
+  // 保持能力が検索語に当たるか。能力データ（ability-data.js、遅延読み込み）が
+  // 読めていればMuse版と同じく名前だけでなくタグ・効果文・カード名でも当て、
+  // まだ読めていなければ能力名だけで当てる（読み込み後に再描画して広げる）。
+  function lordAbilityMatchesQuery(name, query) {
+    var q = String(query == null ? '' : query).trim();
+    if (!q) return false;
+    var ABd = global.AbilityData;
+    if (ABd && ABd.abilityMatchesQuery && ABd.normalizeAbilityKey) {
+      return ABd.abilityMatchesQuery(name, ABd.normalizeAbilityKey(q));
+    }
+    return foldSearch(name).indexOf(foldSearch(q)) >= 0;
+  }
+  // ロード検索の入力中候補（Muse版と同じ並び・上限8件）。
+  // 能力名・タグ候補（能力DB）＋DBに無い登録済み能力＋ロード秘伝名・秘伝名を
+  // 混ぜ、登録済み記録が持っているもの（owned>0）を先に出す。
+  // 能力データ未読み込みの間は登録済みの能力名・秘伝名だけを候補にする。
+  function lordSearchSuggestions(input, lords, limit) {
+    var text = String(input == null ? '' : input).trim();
+    if (!text) return [];
+    var ABd = global.AbilityData;
+    var hasDb = !!(ABd && ABd.abilitySuggestions && ABd.normalizeAbilityKey &&
+      ABd.abilityDbEntriesFor);
+    var norm = hasDb ? ABd.normalizeAbilityKey : foldSearch;
+    var q = norm(text);
+    if (!q) return [];
+    lords = lords || [];
+    function ownedCount(value, isTag) {
+      return lords.filter(function (lord) {
+        return (lord.abilities || []).some(function (a) {
+          if (isTag) {
+            return hasDb && ABd.abilityDbEntriesFor(a).some(function (e) {
+              return e.tags.indexOf(value) >= 0;
+            });
+          }
+          return norm(a) === norm(value);
+        });
+      }).length;
+    }
+    // 登録済み能力名（出現順を保って重複を除く）
+    var abilityNames = [], seenAbility = {};
+    lords.forEach(function (lord) {
+      (lord.abilities || []).forEach(function (a) {
+        if (a && !seenAbility[a]) { seenAbility[a] = 1; abilityNames.push(a); }
+      });
+    });
+    var registeredOnly = abilityNames.filter(function (a) {
+      return (!hasDb || ABd.abilityDbEntriesFor(a).length === 0) &&
+        norm(a).indexOf(q) >= 0;
+    }).map(function (a) {
+      return { value: a, label: a, detail: '', isTag: false, owned: ownedCount(a, false) };
+    });
+    // タグ候補が名前候補に埋もれないよう広めに取り、手持ち優先で並べ直す
+    var fromDb = hasDb ? ABd.abilitySuggestions(text, 300).map(function (s) {
+      return { value: s.value, label: s.label, detail: s.detail, isTag: s.isTag,
+        owned: ownedCount(s.value, s.isTag) };
+    }) : [];
+    // 従来の候補（ロード秘伝名・秘伝名）も同じ一覧に出す。ownedは持つ記録の件数
+    var hidenCounts = {}, hidenOrder = [];
+    lords.forEach(function (lord) {
+      var names = {};
+      if (lord.lordName) names[lord.lordName] = 1;
+      allSecrets(lord).forEach(function (sec) { if (sec.name) names[sec.name] = 1; });
+      Object.keys(names).forEach(function (name) {
+        if (!hidenCounts[name]) { hidenOrder.push(name); hidenCounts[name] = 0; }
+        hidenCounts[name]++;
+      });
+    });
+    var hidenSuggestions = hidenOrder.filter(function (name) {
+      return norm(name).indexOf(q) >= 0;
+    }).map(function (name) {
+      return { value: name, label: name, detail: '秘伝', isTag: false,
+        owned: hidenCounts[name] };
+    });
+    return registeredOnly.concat(fromDb, hidenSuggestions)
+      .sort(function (a, b) { return (b.owned > 0 ? 1 : 0) - (a.owned > 0 ? 1 : 0); })
+      .slice(0, limit || 8);
+  }
   function matchesLord(lord, f) {
     if (f.search) {
       var q = foldSearch(f.search.trim());
-      // 検索対象はMuse版と同じ: 名前・種族・ロード秘伝名・メモ・保持能力・
+      // 検索対象はMuse版と同じ: 名前・種族・ロード秘伝名・メモ・
       // 本人と伝授元の秘伝名・伝授元の名前。オーラ色・伝授元の種族は含めない。
+      // 保持能力は名前だけでなく能力DBのタグ・効果文・カード名でも当たる
+      // （例:「シールド」で[獣族]堅固の記録が出る）。能力データがまだ
+      // 読めていない間は能力名だけで当て、読み込み後に再描画する。
       var haystacks = [lord.name, lord.species, lord.lordName, lord.memo]
-        .concat(lord.abilities || [])
         .concat((lord.hiden || []).map(function (sec) { return sec.name; }));
       (lord.sources || []).forEach(function (src) {
         haystacks.push(src.name);
         (src.hiden || []).forEach(function (sec) { haystacks.push(sec.name); });
       });
-      if (q && !haystacks.some(function (s) { return foldSearch(s).indexOf(q) >= 0; })) return false;
+      var abilityHit = (lord.abilities || []).some(function (a) {
+        return lordAbilityMatchesQuery(a, f.search);
+      });
+      if (q && !abilityHit &&
+        !haystacks.some(function (s) { return foldSearch(s).indexOf(q) >= 0; })) return false;
     }
     if (f.abilities.length) {
       var set = {};
@@ -480,7 +563,8 @@
   var Pure = {
     uid: uid, fmtNum: fmtNum, summaryOf: summaryOf, matchesIndividual: matchesIndividual,
     sortIndividuals: sortIndividuals, sortLords: sortLords, sortMetric: sortMetric, matchesLord: matchesLord,
-    moveRecord: moveRecord,
+    moveRecord: moveRecord, lordAbilityMatchesQuery: lordAbilityMatchesQuery,
+    lordSearchSuggestions: lordSearchSuggestions,
     bossOptions: bossOptions, categoryOptions: categoryOptions, foldSearch: foldSearch,
     normalizeIndividual: normalizeIndividual, normalizeLord: normalizeLord, normalizeSecret: normalizeSecret,
     serializeData: serializeData, parseImport: parseImport,
@@ -530,7 +614,8 @@
 
   var ui = {
     tab: 'individuals',
-    openIds: {}, lordOpenIds: {}, lordViewIds: {},
+    openIds: {}, lordOpenIds: {}, lordViewIds: {}, lordAbilityDetailIds: {},
+    lordSuggestionsOpen: false,
     indPending: defaultIndividualFilter(), indApplied: defaultIndividualFilter(),
     lordPending: defaultLordFilter(), lordApplied: defaultLordFilter(),
     indPanelOpen: false, lordPanelOpen: false, otherOpen: false
@@ -1087,6 +1172,60 @@
     return card;
   }
 
+  // ---------- ロード検索の候補（能力名・タグ・秘伝名） ----------
+  // 入力中だけ出し、一覧自体は「検索」か候補タップで絞り込む（Muse版と同じ）。
+  function renderLordSuggestions() {
+    var list = document.getElementById('lord-search-suggestions');
+    var input = document.getElementById('search-lords');
+    if (!list || !input) return;
+    var suggestions = ui.lordSuggestionsOpen
+      ? lordSearchSuggestions(input.value, state.lords, 8) : [];
+    list.innerHTML = '';
+    list.hidden = !suggestions.length;
+    suggestions.forEach(function (s) {
+      var li = el('li');
+      var b = el('button', 'lord-suggestion');
+      b.type = 'button';
+      b.setAttribute('aria-label', '候補 ' + s.label + ' で検索');
+      var body = el('span', 'lord-suggestion-body');
+      body.appendChild(el('span', 'lord-suggestion-label', s.label));
+      if (s.detail) body.appendChild(el('span', 'lord-suggestion-detail', s.detail));
+      b.appendChild(body);
+      if (s.owned > 0) {
+        b.appendChild(el('span', 'lord-suggestion-owned', s.owned + '件'));
+      }
+      // 入力欄からフォーカスを外さずにタップを受け取る（Muse版と同じ）
+      b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      b.addEventListener('click', function () {
+        input.value = s.value;
+        ui.lordPending.search = s.value;
+        ui.lordSuggestionsOpen = false;
+        renderLordSuggestions();
+        document.getElementById('btn-search-lords').click();
+      });
+      li.appendChild(b);
+      list.appendChild(li);
+    });
+  }
+  // 検索で一致したロードカードを自動で開き、一致した側（秘伝／能力）に寄せる。
+  // 能力データの読み込み後にも同じ判定をやり直すため切り出してある。
+  function applyLordSearchOpenState() {
+    if (!ui.lordApplied.search && !ui.lordApplied.abilities.length) return;
+    state.lords.forEach(function (l) {
+      if (!matchesLord(l, ui.lordApplied)) return;
+      ui.lordOpenIds[l.id] = true;
+      var q = foldSearch(ui.lordApplied.search.trim());
+      var abilityMatch = ui.lordApplied.abilities.length > 0 ||
+        l.abilities.some(function (a) {
+          return lordAbilityMatchesQuery(a, ui.lordApplied.search);
+        });
+      var secretMatch = q && allSecrets(l).some(function (sec) {
+        return foldSearch(sec.name).indexOf(q) >= 0;
+      });
+      ui.lordViewIds[l.id] = abilityMatch && !secretMatch ? 'abilities' : 'secrets';
+    });
+  }
+
   // ---------- ロード一覧 ----------
   function renderLords() {
     var list = document.getElementById('list-lords');
@@ -1172,7 +1311,9 @@
 
     var q = foldSearch(ui.lordApplied.search.trim());
     function abilityHit(a) {
-      return (q && foldSearch(a).indexOf(q) >= 0) || ui.lordApplied.abilities.indexOf(a) >= 0;
+      // タグ・効果文・カード名で当たった能力も強調する（Muse版と同じ）
+      return lordAbilityMatchesQuery(a, ui.lordApplied.search) ||
+        ui.lordApplied.abilities.indexOf(a) >= 0;
     }
     function secretHitLord(sec) {
       return !!(q && foldSearch(sec.name).indexOf(q) >= 0);
@@ -1195,8 +1336,19 @@
           if (hitAbilities.length) {
             var hitWrap = el('span', 'ability-chips summary-hit-chips');
             hitAbilities.forEach(function (a) {
-              hitWrap.appendChild(el('span',
-                'ability-chip ability-chip-' + abilityKindClass(a) + ' hit', a));
+              var chipBtn = el('button',
+                'ability-chip ability-chip-' + abilityKindClass(a) + ' hit', a);
+              chipBtn.type = 'button';
+              chipBtn.setAttribute('aria-label', a + ' の効果を表示');
+              chipBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                ui.lordOpenIds[lord.id] = true;
+                ui.lordViewIds[lord.id] = 'abilities';
+                ui.lordAbilityDetailIds[lord.id] = a;
+                ensureAbilityData();
+                renderLords();
+              });
+              hitWrap.appendChild(chipBtn);
             });
             abRow.appendChild(hitWrap);
           } else if (mode === 'standard') {
@@ -1253,11 +1405,35 @@
     if (view === 'abilities') {
       if (lord.abilities.length) {
         var grid = el('div', 'ability-grid');
+        var selectedAbility = ui.lordAbilityDetailIds[lord.id] || null;
         lord.abilities.forEach(function (a) {
-          grid.appendChild(el('div',
-            'ability-card ' + abilityKindClass(a) + (abilityHit(a) ? ' hit' : ''), a));
+          var selected = selectedAbility === a;
+          var cardBtn = el('button', 'ability-card ' + abilityKindClass(a) +
+            (abilityHit(a) || selected ? ' hit' : ''), a);
+          cardBtn.type = 'button';
+          cardBtn.setAttribute('aria-label',
+            a + ' の効果を' + (selected ? '閉じる' : '表示'));
+          cardBtn.setAttribute('aria-expanded', selected ? 'true' : 'false');
+          cardBtn.addEventListener('click', function () {
+            ui.lordAbilityDetailIds[lord.id] = selected ? null : a;
+            if (!selected) ensureAbilityData();
+            renderLords();
+          });
+          grid.appendChild(cardBtn);
         });
         panel.appendChild(grid);
+        // 能力カードのタップで効果・タグ・カード名を開く（Muse版と同じ）。
+        // 能力データがまだなら読み込み中と出し、読み込み後に再描画する。
+        if (selectedAbility && lord.abilities.indexOf(selectedAbility) >= 0) {
+          if (global.AbilityData) {
+            panel.appendChild(abAbilityDetail(selectedAbility));
+          } else {
+            var loadingBox = el('div', 'ab-detail');
+            loadingBox.appendChild(el('p', 'ab-detail-name', selectedAbility));
+            loadingBox.appendChild(el('p', 'ab-detail-dim', '効果データを読み込み中…'));
+            panel.appendChild(loadingBox);
+          }
+        }
       } else {
         panel.appendChild(el('p', 'form-note', '保持能力は未登録です。'));
       }
@@ -2811,18 +2987,30 @@
   // 例外: モンスターの種類名を選んだとき（とクリア）は即反映。
   var AB = global.AbilityData || null;
   var abDataLoading = false;
-  // 能力データ（約350KB）は能力検索タブを初めて開いたときに読み込む
+  // 能力データ（約350KB）は能力検索タブを初めて開いたときと、
+  // ロード秘伝タブで検索語を入力・検索・能力カードをタップしたときに読み込む
   function ensureAbilityData() {
     if (AB || abDataLoading) return;
     abDataLoading = true;
     var script = document.createElement('script');
-    script.src = 'ability-data.js?v=20261229b';
+    script.src = 'ability-data.js?v=20261229c';
     script.onload = function () {
       AB = global.AbilityData || null;
       abDataLoading = false;
       renderAbilityView();
+      // ロード側: 候補を出し直し、タグ・効果・カード名まで広がった
+      // 検索結果と開いている能力の効果表示を反映する
+      renderLordSuggestions();
+      if (ui.tab === 'lords') {
+        applyLordSearchOpenState();
+        renderLords();
+      }
     };
-    script.onerror = function () { abDataLoading = false; renderAbilityView(); };
+    script.onerror = function () {
+      abDataLoading = false;
+      renderAbilityView();
+      renderLordSuggestions();
+    };
     document.head.appendChild(script);
   }
   var ab = {
@@ -4160,10 +4348,26 @@
     var searchLord = document.getElementById('search-lords');
     searchLord.addEventListener('input', function () {
       ui.lordPending.search = searchLord.value.trim();
+      ui.lordSuggestionsOpen = true;
+      if (searchLord.value.trim()) ensureAbilityData();
+      renderLordSuggestions();
       refreshFilterChrome();
+    });
+    searchLord.addEventListener('focus', function () {
+      ui.lordSuggestionsOpen = true;
+      if (searchLord.value.trim()) ensureAbilityData();
+      renderLordSuggestions();
+    });
+    searchLord.addEventListener('blur', function () {
+      ui.lordSuggestionsOpen = false;
+      renderLordSuggestions();
     });
     searchLord.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') document.getElementById('btn-search-lords').click();
+      if (e.key === 'Escape') {
+        ui.lordSuggestionsOpen = false;
+        renderLordSuggestions();
+      }
     });
     document.getElementById('btn-filter-lords').addEventListener('click', function () {
       ui.lordPanelOpen = !ui.lordPanelOpen;
@@ -4173,21 +4377,14 @@
     });
     document.getElementById('btn-search-lords').addEventListener('click', function () {
       ui.lordApplied = clone(ui.lordPending);
+      ui.lordSuggestionsOpen = false;
+      renderLordSuggestions();
+      // タグ・効果文・カード名でも当たるよう能力データを読み込む
+      // （読み込みが終わったら結果を出し直す）
+      if (ui.lordApplied.search) ensureAbilityData();
       refreshFilterChrome();
       // 検索で一致したカードは自動で開く
-      if (ui.lordApplied.search || ui.lordApplied.abilities.length) {
-        state.lords.forEach(function (l) {
-          if (!matchesLord(l, ui.lordApplied)) return;
-          ui.lordOpenIds[l.id] = true;
-          var q = foldSearch(ui.lordApplied.search.trim());
-          var abilityMatch = ui.lordApplied.abilities.length > 0 ||
-            (q && l.abilities.some(function (a) { return foldSearch(a).indexOf(q) >= 0; }));
-          var secretMatch = q && allSecrets(l).some(function (sec) {
-            return foldSearch(sec.name).indexOf(q) >= 0;
-          });
-          ui.lordViewIds[l.id] = abilityMatch && !secretMatch ? 'abilities' : 'secrets';
-        });
-      }
+      applyLordSearchOpenState();
       renderLords();
     });
 
