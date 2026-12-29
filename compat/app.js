@@ -517,7 +517,7 @@ function setSegmented(id, attr, value) {
 
 /* ---- 秘伝記録との連動 ----
    秘伝記録の個体（本人＋伝授元2体）の血統3つを父側3枠に固定し、
-   共通Ⅲ・共通Ⅱ・ノーブル合計（ロード記録はロード合計も星数に合算）を
+   共通Ⅲ・共通Ⅱ・ノーブル合計（ロード星は相性に影響しないため含めない）を
    ボーナス欄へ自動入力する。反対側3枠は条件をリセットして自由に絞り込める。 */
 function secretSummaryOf(rec) {
   const bodies = [rec.hiden || [], ...((rec.sources || []).slice(0, 2).map(s => (s && s.hiden) || []))];
@@ -533,13 +533,11 @@ function secretSummaryOf(rec) {
     const c = Object.keys(seen[name]).length;
     if (c >= 3) common3++; else if (c === 2) common2++;
   }
-  let nobleStars = 0, lordStars = 0;
+  let nobleStars = 0;
   for (const hiden of bodies) for (const s of hiden) {
-    if (!s) continue;
-    if (s.category === 'ノーブル') nobleStars += Number(s.stars) || 0;
-    if (s.category === 'ロード') lordStars += Number(s.stars) || 0;
+    if (s && s.category === 'ノーブル') nobleStars += Number(s.stars) || 0;
   }
-  return { common3, common2, nobleStars, lordStars };
+  return { common3, common2, nobleStars };
 }
 function secretPayloadOf(rec, isLord) {
   const sum = secretSummaryOf(rec);
@@ -550,7 +548,7 @@ function secretPayloadOf(rec, isLord) {
     isLord: !!isLord,
     species: [rec.species || '', (src[0] && src[0].species) || '', (src[1] && src[1].species) || ''],
     common3: sum.common3, common2: sum.common2,
-    nobleStars: sum.nobleStars, lordStars: sum.lordStars,
+    nobleStars: sum.nobleStars,
   };
 }
 function loadSecretRecords() {
@@ -574,11 +572,10 @@ function applySecretPayload(p) {
   state.sharedBonus = {
     s3: Math.max(0, Math.min(20, Number(p.common3) || 0)),
     s2: Math.max(0, Math.min(20, Number(p.common2) || 0)),
-    noble: Math.max(0, Math.min(36, (Number(p.nobleStars) || 0) + (Number(p.lordStars) || 0))),
+    noble: Math.max(0, Math.min(36, Number(p.nobleStars) || 0)),
   };
   const bits = [`共通Ⅲ${state.sharedBonus.s3}`, `共通Ⅱ${state.sharedBonus.s2}`,
     `ノーブル★${Number(p.nobleStars) || 0}`];
-  if (p.lordStars) bits.push(`ロード★${Number(p.lordStars) || 0}`);
   const missing = [1, 2].filter(i => SP_IDX[p.species[i]] == null)
     .map(i => SEARCH_LABELS[i] + 'は種族未記録のため空欄');
   state.search.secretNote = `${p.name}${p.totalPower ? ' ' + Number(p.totalPower).toLocaleString('ja-JP') : ''}から: ${bits.join('・')}`
@@ -1360,12 +1357,12 @@ function openSecretSheet() {
   $('#picker-reset').hidden = true;
   if (!secretSheet.length) {
     $('#picker-filters').innerHTML = '<p class="hint sheet-note">秘伝記録にまだ個体がありません。先に秘伝記録で登録してください。</p>'
-      + '<a class="btn small secret-go-link" href="../secret/?v=20261228d">秘伝記録を開く</a>';
+      + '<a class="btn small secret-go-link" href="../secret/?v=20261229a">秘伝記録を開く</a>';
   } else {
     $('#picker-filters').innerHTML = '<p class="hint sheet-note">選ぶと、その個体の血統3つ（本人・伝授元2体）が父側3枠に固定され、共通秘伝と星数がボーナスに入ります。</p>'
       + '<div class="secret-pick-list">' + secretSheet.map((p, i) => {
         const sp = p.species.map(name => SP_IDX[name] != null ? spWithIcon(SP_IDX[name], 24) : '<span class="sp-name">？</span>').join('<span class="secret-pick-x">×</span>');
-        const stars = `共通Ⅲ${p.common3}・共通Ⅱ${p.common2}・ノーブル★${p.nobleStars}` + (p.lordStars ? `・ロード★${p.lordStars}` : '');
+        const stars = `共通Ⅲ${p.common3}・共通Ⅱ${p.common2}・ノーブル★${p.nobleStars}`;
         return `<button type="button" class="secret-pick-row" data-action="pick-secret" data-index="${i}">
           <span class="secret-pick-main"><span class="secret-pick-name">${esc(p.name)}${p.totalPower ? `<span class="secret-pick-power">${Number(p.totalPower).toLocaleString('ja-JP')}</span>` : ''}${p.isLord ? '<span class="est">ロード</span>' : ''}</span>
           <span class="secret-pick-sp">${sp}</span></span>

@@ -122,7 +122,7 @@
     if (isFinite(na) && isFinite(nb) && String(a.id).trim() !== '' && String(b.id).trim() !== '') return nb - na;
     return String(b.id).localeCompare(String(a.id));
   }
-  // ノーブル星数合計→ボーナス換算（相性検索と同じ表。ロード星も同じ表を使う仮定）
+  // ノーブル星数合計→ボーナス換算（相性検索と同じ表）。ロード星は相性に影響しないため数えない。
   var NOBLE_BONUS = [0, 8.5, 14, 20, 25.5, 31.5, 37, 43, 48.5, 54.5, 60, 66, 71.5, 77.5, 83, 89, 94.5, 100.5, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 126, 128, 134, 140, 146, 152, 158, 164, 170];
   // 並び替えの数え方: scope='body' は本人の秘伝だけ、'all' は本人＋伝授元2体分。
   function sortMetric(record, sortKey, scope, isLord) {
@@ -147,14 +147,18 @@
       }
       case 'stars':
       case 'bonus': {
+        // ボーナス値はノーブル星だけ（ロード星は閃き率用で相性に影響しない）。
+        // 星数順はタブの定義星（個体=ノーブル星、ロード=ロード星）で並べる。
+        var starCategory = (sortKey === 'stars' && isLord) ? 'ロード' : 'ノーブル';
         var stars = 0;
         bodies.forEach(function (h) {
           h.forEach(function (sec) {
-            if (sec.category === 'ノーブル' || sec.category === 'ロード') stars += Number(sec.stars) || 0;
+            if (sec.category === starCategory) stars += Number(sec.stars) || 0;
           });
         });
         // 秘伝として記録が無く星数だけ入っている記録は、その星数を使う
-        if (!stars && record.stars != null) stars = Number(record.stars) || 0;
+        // （ロード記録の星数はロード星なので、ボーナス値には使わない）
+        if (!stars && record.stars != null && !(sortKey === 'bonus' && isLord)) stars = Number(record.stars) || 0;
         if (sortKey === 'stars') return stars;
         var bonus = NOBLE_BONUS[Math.max(0, Math.min(36, stars))] || 0;
         if (scope !== 'body') {
@@ -534,12 +538,12 @@
   var SORT_OPTIONS_INDIVIDUALS = [
     ['manual', '手動順'], ['power', '総合力順'], ['species', '血統順'],
     ['bonus', 'ボーナス値順'], ['tournament', '大会秘伝数順'], ['updated', '更新順'],
-    ['hidenCount', '秘伝数順'], ['stars', '星数順']
+    ['hidenCount', '秘伝数順'], ['stars', 'ノーブル星数順']
   ];
   var SORT_OPTIONS_LORDS = [
     ['manual', '手動順'], ['power', '総合力順'], ['species', '血統順'],
     ['bonus', 'ボーナス値順'], ['tournament', '大会秘伝数順'], ['updated', '更新順'],
-    ['abilities', '保持能力数順'], ['stars', '星数順']
+    ['abilities', '保持能力数順'], ['stars', 'ロード星数順']
   ];
   var sortSettings = {
     individuals: { key: 'manual', scope: 'all' },
@@ -947,10 +951,10 @@
       isLord: !!isLord,
       species: [record.species || '', (src[0] && src[0].species) || '', (src[1] && src[1].species) || ''],
       common3: sum.common3, common2: sum.common2,
-      nobleStars: sum.nobleStars, lordStars: sum.lordStars
+      nobleStars: sum.nobleStars
     };
     try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
-    location.href = '../compat/?v=20261228d';
+    location.href = '../compat/?v=20261229a';
   }
   function compatButton(record, isLord, cls) {
     var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
@@ -2809,7 +2813,7 @@
     if (AB || abDataLoading) return;
     abDataLoading = true;
     var script = document.createElement('script');
-    script.src = 'ability-data.js?v=20261228d';
+    script.src = 'ability-data.js?v=20261229a';
     script.onload = function () {
       AB = global.AbilityData || null;
       abDataLoading = false;
