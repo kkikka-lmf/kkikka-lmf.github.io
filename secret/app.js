@@ -63,7 +63,7 @@
   }
   function defaultIndividualFilter() {
     return {
-      search: '', scope: 'all', boss: '', bossCount: 0, nora: [], noraMode: 'AND',
+      search: '', scope: 'all', boss: '', bossCount: 0, bossPrevScope: '', nora: [], noraMode: 'AND',
       cats: [], ranks: [], kinds: [], colors: [], species: []
     };
   }
@@ -95,7 +95,7 @@
     if (f.boss) {
       if (f.bossCount) {
         // ×2/×3: 本人＋伝授元2体のうち、そのボスモン秘伝が付いている体の数で絞る
-        // （対象範囲の選択によらず3体分で数える。最大は×3）。
+        // （3体分で数える。最大は×3。UI側で対象範囲は「すべて」に戻してある）。
         var bossBodies = bodiesOf(ind).filter(function (hiden) {
           return hiden.some(function (s) { return s.category === 'ボスモン' && s.name === f.boss; });
         }).length;
@@ -1051,7 +1051,7 @@
       nobleStars: sum.nobleStars
     };
     try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
-    location.href = '../compat/?v=20261231b';
+    location.href = '../compat/?v=20261231c';
   }
   function compatButton(record, isLord, cls) {
     var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
@@ -1610,7 +1610,12 @@
     var scopeChips = el('div', 'chips');
     [['all', 'すべて'], ['body', '本人の秘伝'], ['sources', '伝授元の秘伝']].forEach(function (pair) {
       scopeChips.appendChild(chip(pair[1], (f.scope || 'all') === pair[0], function () {
-        f.scope = pair[0]; rerender();
+        f.scope = pair[0];
+        // 対象を自分で選んだら、×2/×3解除時に戻す先は忘れる。
+        f.bossPrevScope = '';
+        // ×2/×3は3体分で数えるので、対象を「すべて」以外にしたら解除する。
+        if (f.scope !== 'all') f.bossCount = 0;
+        rerender();
       }));
     });
     scopeGroup.appendChild(scopeChips);
@@ -1620,6 +1625,8 @@
     var bossHead = el('h3', null, 'ボスモン秘伝（1種類だけ選べます）');
     // ×2/×3: 本人＋伝授元2体の合計でそのボスモン秘伝が2個以上／3個ある記録だけに絞る。
     // ボスモン名を選ぶと押せる。どちらか一方だけ選択でき、再押しで解除。
+    // 3体分で数えるので、押したら対象範囲は「すべて」に自動で戻し、
+    // 解除したら押す前の対象範囲に戻す（×2⇔×3の切り替えでは戻さない）。
     var bossCountBtns = el('span', 'boss-count-btns');
     [2, 3].forEach(function (n) {
       var b = el('button', 'boss-count-btn' + (f.bossCount === n ? ' selected' : ''), '×' + n);
@@ -1627,7 +1634,18 @@
       b.disabled = !f.boss;
       b.setAttribute('aria-pressed', f.bossCount === n ? 'true' : 'false');
       b.addEventListener('click', function () {
-        f.bossCount = f.bossCount === n ? 0 : n; rerender();
+        if (f.bossCount === n) {
+          // 解除: 押す前の対象範囲に戻す。
+          f.bossCount = 0;
+          if (f.bossPrevScope) f.scope = f.bossPrevScope;
+          f.bossPrevScope = '';
+        } else {
+          // 選択（×2⇔×3切り替え含む）: 初めて押したときだけ前の対象を覚える。
+          if (!f.bossCount) f.bossPrevScope = f.scope || 'all';
+          f.bossCount = n;
+          f.scope = 'all';
+        }
+        rerender();
       });
       bossCountBtns.appendChild(b);
     });
@@ -1640,7 +1658,12 @@
       var selected = f.boss === b.name;
       bossChips.appendChild(chip(b.name, selected, function () {
         f.boss = f.boss === b.name ? '' : b.name;
-        if (!f.boss) f.bossCount = 0;
+        if (!f.boss) {
+          // ボスモン名を消すと×2/×3も消えるので、対象範囲も押す前に戻す。
+          f.bossCount = 0;
+          if (f.bossPrevScope) f.scope = f.bossPrevScope;
+          f.bossPrevScope = '';
+        }
         rerender();
       }, { disabled: b.count === 0 && !selected }));
     });
@@ -3019,7 +3042,7 @@
     if (AB || abDataLoading) return;
     abDataLoading = true;
     var script = document.createElement('script');
-    script.src = 'ability-data.js?v=20261231b';
+    script.src = 'ability-data.js?v=20261231c';
     script.onload = function () {
       AB = global.AbilityData || null;
       abDataLoading = false;
