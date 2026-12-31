@@ -37,12 +37,12 @@
 </head>
 <body>
 <h1>KKツール</h1>
-<img class="top" id="top-img" src="top.webp" alt="ライガー×キュービ">
+<img class="top" id="top-img" src="top-season.webp" alt="ライガー×キュービ">
 <script>
 (function () {
   var img = document.getElementById('top-img');
-  var srcs = ['top.webp', 'top2.webp', 'top3.webp'];
-  var idx = 0, loaded = [true, false, false];
+  var srcs = ['top-season.webp', 'top.webp', 'top2.webp', 'top3.webp'];
+  var idx = 0, loaded = [true, false, false, false];
   img.addEventListener('click', function () {
     var next = (idx + 1) % srcs.length;
     if (!loaded[next]) {
