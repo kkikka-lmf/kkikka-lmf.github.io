@@ -479,7 +479,7 @@ function bonusHTML(scope, b) {
         <button type="button" data-action="bonus" data-scope="${scope}" data-key="${key}" data-delta="-1" aria-label="減らす">−</button>
         <span class="val">${b[key]}</span>
         <button type="button" data-action="bonus" data-scope="${scope}" data-key="${key}" data-delta="1" aria-label="増やす">＋</button>
-      </span>${plus ? `<span class="bonus-plus">+${fmt(plus)}</span>` : ''}</div>`;
+      </span><span class="bonus-plus">${plus ? `+${fmt(plus)}` : ''}</span></div>`;
   }
   const total = bonusValue(b);
   html += `<div class="hint">ボーナス合計 ${total ? '+' + fmt(total) : 'なし'}</div>`;
@@ -1357,7 +1357,7 @@ function openSecretSheet() {
   $('#picker-reset').hidden = true;
   if (!secretSheet.length) {
     $('#picker-filters').innerHTML = '<p class="hint sheet-note">秘伝記録にまだ個体がありません。先に秘伝記録で登録してください。</p>'
-      + '<a class="btn small secret-go-link" href="../secret/?v=20261231a">秘伝記録を開く</a>';
+      + '<a class="btn small secret-go-link" href="../secret/?v=20261231b">秘伝記録を開く</a>';
   } else {
     $('#picker-filters').innerHTML = '<p class="hint sheet-note">選ぶと、その個体の血統3つ（本人・伝授元2体）が父側3枠に固定され、共通秘伝と星数がボーナスに入ります。</p>'
       + '<div class="secret-pick-list">' + secretSheet.map((p, i) => {

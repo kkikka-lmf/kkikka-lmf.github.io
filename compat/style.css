@@ -134,14 +134,15 @@ select{font-size:16px;font-weight:700;padding:8px 10px;border:1px solid var(--bo
 .sheet-note{margin:0 0 10px}
 
 /* ボーナス */
-.bonus-row{display:flex;align-items:center;gap:8px;margin:9px 0;flex-wrap:wrap}
-.bonus-row .bonus-name{flex:1;min-width:150px;font-weight:700;font-size:14px}
+/* 右の+値の桁数が変わっても＋−の位置が動かないよう、3列とも幅を固定する */
+.bonus-row{display:grid;grid-template-columns:minmax(0,1fr) auto 54px;align-items:center;gap:8px;margin:9px 0}
+.bonus-row .bonus-name{min-width:0;font-weight:700;font-size:14px}
 .stepper{display:inline-flex;align-items:center;gap:3px;background:var(--surface2);
   border:1px solid var(--border);border-radius:999px;padding:3px}
-.stepper button{width:36px;height:36px;border:0;background:var(--surface);color:var(--text);
+.stepper button{width:36px;height:36px;flex:none;border:0;background:var(--surface);color:var(--text);
   border-radius:50%;font-size:17px;font-weight:900;cursor:pointer}
-.stepper .val{min-width:40px;text-align:center;font-weight:900;font-size:16px}
-.bonus-plus{color:var(--accent-strong);font-weight:900;font-size:13px}
+.stepper .val{width:40px;flex:none;text-align:center;font-weight:900;font-size:16px}
+.bonus-plus{color:var(--accent-strong);font-weight:900;font-size:13px;text-align:right;white-space:nowrap}
 
 /* 比較バー */
 .compare-bar{display:flex;background:var(--surface2);border-radius:16px;padding:12px 16px;margin:12px 0 4px;font-size:14px}
@@ -302,7 +303,6 @@ div.rank-row{cursor:default}
   .gp-name{font-size:14px}
   .slot-card{padding:9px 8px}
   .slot-card .chip{padding:6px 9px;font-size:12px}
-  .bonus-row .bonus-name{min-width:128px}
   .hand-species{gap:7px;padding:8px 9px}
   .hand-type{padding:6px 7px}
   .hand-species .sp{font-size:14px}
