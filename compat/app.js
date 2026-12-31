@@ -16,10 +16,10 @@ const byDisplayOrder = (a, b) => ORDER_POS[a] - ORDER_POS[b];
 function compat(a, b) { return D.compat[a][b]; } // a=若い世代(子/親), b=古い世代(親/祖父母)。父母相性は compat(父,母)
 function fmt(n) { return (Math.round(n * 10) / 10).toString().replace(/\.0$/, ''); }
 function bonusValue(b) {
-  return b.s3 * 12.5 + b.s2 * 5 + (D.nobleBonus[Math.max(0, Math.min(36, b.noble))] || 0);
+  return b.s3 * 10 + b.s2 * 4 + (D.nobleBonus[Math.max(0, Math.min(36, b.noble))] || 0);
 }
 function rankSymbol(v, half) {
-  const t = half ? [330, 307, 245, 187, 127.5] : [660, 614, 490, 374, 255];
+  const t = half ? [313, 293.5, 243.5, 189, 127.5] : [626, 587, 487, 378, 255];
   if (v >= t[0]) return '王冠';
   if (v >= t[1]) return '☆';
   if (v >= t[2]) return '◎';
@@ -244,7 +244,7 @@ function lordSearch(nobleSide, judged, pools, bonusTotal, judge, limit) {
     const mt = metricsOf(values);
     out.push({ p, g1, g2, parentsCompat: pc, nobleIsFather: pcF >= pcM,
                min: mt.min, avg: mt.avg,
-               reach: values.filter(v => v >= 660).length });
+               reach: values.filter(v => v >= 626).length });
   }
   return sortByJudge(out, judge || 'min').slice(0, limit || 20);
 }
@@ -468,8 +468,8 @@ function slotsNote(slots, showFilters) {
 }
 function bonusHTML(scope, b) {
   const rows = [
-    ['s3', '共通秘伝III（1個+12.5）', 20, b.s3 * 12.5],
-    ['s2', '共通秘伝II（1個+5）', 20, b.s2 * 5],
+    ['s3', '共通秘伝III（1個+10）', 20, b.s3 * 10],
+    ['s2', '共通秘伝II（1個+4）', 20, b.s2 * 4],
     ['noble', 'ノーブル星数合計', 36, D.nobleBonus[b.noble] || 0],
   ];
   let html = '';
@@ -925,7 +925,7 @@ function renderTyrant() {
         <span class="rank-value"><span class="v">${fmt(row.value)}</span>${symbolHTML(row.value, t.ver === 'single')}</span></div>`).join('') + '</div>'
     + `<p class="result-note">${t.ver === 'both'
       ? '相性値は相性検索と同じ計算式です（基礎224＋子×父＋子×母＋父×母＋祖父母4枠の加算分＋ボーナス）。祖父母の加算分は「親との相性」と「子との相性」の小さい方です。'
-      : '合計は「固定値112（基礎224の半分）＋子×指定した親＋祖父枠の加算分＋祖母枠の加算分＋ボーナス」です。祖父母の加算分は「指定した親との相性」と「子との相性」の小さい方です。ランク表示は父母相性を0とし、反対側も同じ値・同じボーナスと仮定した目安で、全体基準を2で割った値です（片側330〜♛王冠／307〜☆／245〜◎／187〜○／127.5〜△）。父母相性が付く分、実際の全体はその分高くなります。'}</p>`;
+      : '合計は「固定値112（基礎224の半分）＋子×指定した親＋祖父枠の加算分＋祖母枠の加算分＋ボーナス」です。祖父母の加算分は「指定した親との相性」と「子との相性」の小さい方です。ランク表示は父母相性を0とし、反対側も同じ値・同じボーナスと仮定した目安で、全体基準を2で割った値です（片側313〜♛王冠／293.5〜☆／243.5〜◎／189〜○／127.5〜△）。父母相性が付く分、実際の全体はその分高くなります。'}</p>`;
 }
 
 /* ---- 汎用検索 ---- */
@@ -1033,7 +1033,7 @@ function renderGeneral() {
       ? `最低値・平均・子血統ごとの値にはボーナス+${fmt(bonus)}が含まれています。`
       : '共通秘伝・ノーブル星数を入力すると、最低値・平均・子血統ごとの値にボーナスが加算されます。')
     + (g.ver === 'single'
-      ? '表示値には固定値112（基礎224の半分）が含まれています。ランク表示は父母相性を0とし、反対側も同じ値・同じボーナスと仮定した目安で、全体基準を2で割った値です（片側330〜♛王冠／307〜☆／245〜◎／187〜○／127.5〜△）。父母相性が付く分、実際の全体はその分高くなります。カードをタップすると、その組み合わせを片側（ノーブル側）として反対側（ロード側）の組み合わせを探せます。'
+      ? '表示値には固定値112（基礎224の半分）が含まれています。ランク表示は父母相性を0とし、反対側も同じ値・同じボーナスと仮定した目安で、全体基準を2で割った値です（片側313〜♛王冠／293.5〜☆／243.5〜◎／189〜○／127.5〜△）。父母相性が付く分、実際の全体はその分高くなります。カードをタップすると、その組み合わせを片側（ノーブル側）として反対側（ロード側）の組み合わせを探せます。'
       : '')
     + '</p>';
   if (g.ver === 'single') {
@@ -1050,7 +1050,7 @@ function renderGeneral() {
       <div class="card tappable" data-action="general-card" data-index="${i}" role="button" tabindex="0">
         ${cardTop(r, i, true)}
         ${trioHTML(r, SIDE_LABELS_SINGLE)}
-        ${valueChipsHTML(selected, c => 112 + sideScore(c, r.p, r.g1, r.g2) + bonus, 330, true, judged)}
+        ${valueChipsHTML(selected, c => 112 + sideScore(c, r.p, r.g1, r.g2) + bonus, 313, true, judged)}
         <span class="card-tap-footer">タップで反対側（ロード側）の組み合わせを探す →</span>
       </div>`).join('') + note;
   } else {
@@ -1071,7 +1071,7 @@ function renderGeneral() {
           ${familySideHTML(SIDE_LABELS_M, r.m, -1)}
         </div>
         ${valueChipsHTML(selected, c => 224 + sideScore(c, r.f.p, r.f.g1, r.f.g2)
-          + sideScore(c, r.m.p, r.m.g1, r.m.g2) + r.parentsCompat + bonus, 660, false, judged)}
+          + sideScore(c, r.m.p, r.m.g1, r.m.g2) + r.parentsCompat + bonus, 626, false, judged)}
       </div>`).join('') + note;
   }
 }
@@ -1123,11 +1123,11 @@ function renderLord() {
   $('#lord-results').innerHTML = results.map((r, i) => {
     const min = r.min + bonusTotal;
     const reach = judged.filter(c => 224 + sideScore(c, fixed.p, fixed.g1, fixed.g2)
-      + sideScore(c, r.p, r.g1, r.g2) + r.parentsCompat + bonusTotal >= 660).length;
-    const shortage = 660 - min;
+      + sideScore(c, r.p, r.g1, r.g2) + r.parentsCompat + bonusTotal >= 626).length;
+    const shortage = 626 - min;
     const shortageText = shortage <= 0
       ? '全血統で王冠到達'
-      : `あと${fmt(shortage)}で全血統王冠（追加の共通III×${Math.ceil(shortage / 12.5)}個分）`;
+      : `あと${fmt(shortage)}で全血統王冠（追加の共通III×${Math.ceil(shortage / 10)}個分）`;
     return `
     <div class="card">
       <div class="card-top">${rankBadgeHTML(i, true)}
@@ -1136,7 +1136,7 @@ function renderLord() {
       <div class="card-sub">${shortageText}／父母相性 ${fmt(r.parentsCompat)}（ノーブル側=${r.nobleIsFather ? '父' : '母'}）</div>
       ${trioHTML(r, SIDE_LABELS_SINGLE)}
       ${valueChipsHTML(selected, c => 224 + sideScore(c, fixed.p, fixed.g1, fixed.g2)
-        + sideScore(c, r.p, r.g1, r.g2) + r.parentsCompat + bonusTotal, 660, false, judged)}
+        + sideScore(c, r.p, r.g1, r.g2) + r.parentsCompat + bonusTotal, 626, false, judged)}
     </div>`;
   }).join('');
 }
@@ -1357,7 +1357,7 @@ function openSecretSheet() {
   $('#picker-reset').hidden = true;
   if (!secretSheet.length) {
     $('#picker-filters').innerHTML = '<p class="hint sheet-note">秘伝記録にまだ個体がありません。先に秘伝記録で登録してください。</p>'
-      + '<a class="btn small secret-go-link" href="../secret/?v=20261231c">秘伝記録を開く</a>';
+      + '<a class="btn small secret-go-link" href="../secret/?v=20261231d">秘伝記録を開く</a>';
   } else {
     $('#picker-filters').innerHTML = '<p class="hint sheet-note">選ぶと、その個体の血統3つ（本人・伝授元2体）が父側3枠に固定され、共通秘伝と星数がボーナスに入ります。</p>'
       + '<div class="secret-pick-list">' + secretSheet.map((p, i) => {

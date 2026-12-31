@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="icons/liger.jpg">
 <link rel="manifest" href="manifest.webmanifest">
 <!-- キャッシュ対策: CSS/JSを更新したら ?v= のバージョンを上げる -->
-<link rel="stylesheet" href="style.css?v=20261231c">
+<link rel="stylesheet" href="style.css?v=20261231d">
 </head>
 <body>
 <nav class="tabs" id="tabs" aria-label="画面切り替え">
@@ -149,7 +149,7 @@
     <div id="lord-main" hidden>
       <button type="button" class="btn small" id="lord-back">← 組み合わせランキングに戻る</button>
       <div class="section-title">ロード側で王冠を狙う</div>
-      <p class="hint">選んだ組み合わせをノーブル側に固定して、ロード側で王冠660に届く組み合わせを探します。</p>
+      <p class="hint">選んだ組み合わせをノーブル側に固定して、ロード側で王冠626に届く組み合わせを探します。</p>
       <div id="lord-fixed" class="note-box"></div>
       <details class="fold" open>
         <summary><span>ロード側の絞り込み</span><span class="summary-note" id="lord-slots-note"></span></summary>
@@ -193,11 +193,10 @@
   <details class="fold">
     <summary>ランク目安・データ出典について</summary>
     <div class="footer-body">
-      <p>相性ランク目安: ♛ 王冠 660〜 / ☆ 614〜 / ◎ 490〜 / ○ 374〜 / △ 255〜</p>
-      <p>片側verのランク目安（表示値に固定値112込み。父母相性0・反対側も同値と仮定し、全体基準÷2）: ♛ 王冠 330〜 / ☆ 307〜 / ◎ 245〜 / ○ 187〜 / △ 127.5〜</p>
-      <p>相性データ基準日: 2026年12月14日（<a href="https://oginginlmftv2.github.io/lmf-tools/" target="_blank" rel="noreferrer">LMF 相性検索ツール</a>の結果と一致するよう照合済み）</p>
+      <p>相性ランク目安: ♛ 王冠 626〜 / ☆ 587〜 / ◎ 487〜 / ○ 378〜 / △ 255〜</p>
+      <p>片側verのランク目安（表示値に固定値112込み。父母相性0・反対側も同値と仮定し、全体基準÷2）: ♛ 王冠 313〜 / ☆ 293.5〜 / ◎ 243.5〜 / ○ 189〜 / △ 127.5〜</p>
+      <p>相性データ基準日: 2026年12月31日（<a href="https://line-monster-farm-tetteikouryaku.com/ikusei/aisho.html" target="_blank" rel="noreferrer">LINEモンスターファーム徹底攻略「相性値の見直し」</a>の新値。実機の相性記号から決めた推定値で、上下±2ほどのブレがあります。秘伝の加点と記号の境目も同じ見直しの値に揃えています）</p>
       <p>実装全種の候補は、モンスター一覧（全373種、2026年12月22日確認）で副血統がレアモン／ノーブル／ロード種の組み合わせ104通りです（<a href="https://line-monster-farm-tetteikouryaku.com/monsters.html" target="_blank" rel="noreferrer">モンスター一覧</a>）。</p>
-      <p>ザンの相性は、<a href="https://aknkakykhk-maker.github.io/atsutool/" target="_blank" rel="noreferrer">あつ～る</a>の早引き相性表の値です（2026年12月27日確認）。向きによって値が変わります。</p>
       <p><strong>データ保存</strong>：手持ちはこのブラウザのlocalStorageに保存されます。端末やブラウザを変えると引き継がれないため、JSON書き出しでバックアップしてください。</p>
     </div>
   </details>
@@ -216,7 +215,7 @@
   </div>
 </div>
 
-<script src="data.js?v=20261231c"></script>
-<script src="app.js?v=20261231c"></script>
+<script src="data.js?v=20261231d"></script>
+<script src="app.js?v=20261231d"></script>
 </body>
 </html>

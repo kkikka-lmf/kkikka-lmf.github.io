@@ -132,7 +132,7 @@
     return String(b.id).localeCompare(String(a.id));
   }
   // ノーブル星数合計→ボーナス換算（相性検索と同じ表）。ロード星は相性に影響しないため数えない。
-  var NOBLE_BONUS = [0, 8.5, 14, 20, 25.5, 31.5, 37, 43, 48.5, 54.5, 60, 66, 71.5, 77.5, 83, 89, 94.5, 100.5, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 126, 128, 134, 140, 146, 152, 158, 164, 170];
+  var NOBLE_BONUS = [0, 8.5, 13.5, 20, 25.5, 31.5, 37, 42, 47, 52, 57, 62, 67, 72, 77, 82, 87, 92, 97, 99, 101, 103, 105, 107, 109, 111, 113, 115, 117, 119, 121, 123, 125, 130.5, 136, 141.5, 147];
   // 並び替えの数え方: scope='body' は本人の秘伝だけ、'all' は本人＋伝授元2体分。
   function sortMetric(record, sortKey, scope, isLord) {
     var bodies = scope === 'body' ? [record.hiden || []] : bodiesOf(record);
@@ -175,7 +175,7 @@
         var bonus = NOBLE_BONUS[Math.max(0, Math.min(36, stars))] || 0;
         if (scope !== 'body') {
           var sum = summaryOf(record);
-          bonus += sum.common3 * 12.5 + sum.common2 * 5;
+          bonus += sum.common3 * 10 + sum.common2 * 4;
         }
         return bonus;
       }
@@ -1051,7 +1051,7 @@
       nobleStars: sum.nobleStars
     };
     try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
-    location.href = '../compat/?v=20261231c';
+    location.href = '../compat/?v=20261231d';
   }
   function compatButton(record, isLord, cls) {
     var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
@@ -3042,7 +3042,7 @@
     if (AB || abDataLoading) return;
     abDataLoading = true;
     var script = document.createElement('script');
-    script.src = 'ability-data.js?v=20261231c';
+    script.src = 'ability-data.js?v=20261231d';
     script.onload = function () {
       AB = global.AbilityData || null;
       abDataLoading = false;
