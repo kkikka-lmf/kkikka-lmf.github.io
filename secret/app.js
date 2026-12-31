@@ -63,7 +63,7 @@
   }
   function defaultIndividualFilter() {
     return {
-      search: '', scope: 'all', boss: '', nora: [], noraMode: 'AND',
+      search: '', scope: 'all', boss: '', bossCount: 0, nora: [], noraMode: 'AND',
       cats: [], ranks: [], kinds: [], colors: [], species: []
     };
   }
@@ -92,7 +92,16 @@
       }
       if (q && !haystacks.some(function (s) { return foldSearch(s).indexOf(q) >= 0; })) return false;
     }
-    if (f.boss && !secrets.some(function (s) { return s.category === 'ボスモン' && s.name === f.boss; })) return false;
+    if (f.boss) {
+      if (f.bossCount) {
+        // ×2/×3: 本人＋伝授元2体のうち、そのボスモン秘伝が付いている体の数で絞る
+        // （対象範囲の選択によらず3体分で数える。最大は×3）。
+        var bossBodies = bodiesOf(ind).filter(function (hiden) {
+          return hiden.some(function (s) { return s.category === 'ボスモン' && s.name === f.boss; });
+        }).length;
+        if (bossBodies < f.bossCount) return false;
+      } else if (!secrets.some(function (s) { return s.category === 'ボスモン' && s.name === f.boss; })) return false;
+    }
     if (f.nora.length) {
       var noraNames = {};
       secrets.forEach(function (s) { if (s.category === 'ノラモン') noraNames[s.name] = 1; });
@@ -1042,7 +1051,7 @@
       nobleStars: sum.nobleStars
     };
     try { localStorage.setItem(COMPAT_HANDOFF_KEY, JSON.stringify(payload)); } catch (e) {}
-    location.href = '../compat/?v=20261229b';
+    location.href = '../compat/?v=20261231a';
   }
   function compatButton(record, isLord, cls) {
     var b = el('button', 'btn small compat-link' + (cls ? ' ' + cls : ''), '相性検索へ');
@@ -1542,7 +1551,7 @@
     document.getElementById('btn-search-individuals').classList.toggle('dirty', indDirty);
     document.querySelector('#btn-filter-individuals .dot').hidden = !indDirty;
     var f = ui.indApplied;
-    var indCount = (f.boss ? 1 : 0) + f.nora.length + f.cats.length + f.ranks.length +
+    var indCount = (f.boss ? 1 : 0) + (f.boss && f.bossCount ? 1 : 0) + f.nora.length + f.cats.length + f.ranks.length +
       f.kinds.length + f.colors.length + f.species.length;
     var indBtn = document.getElementById('btn-filter-individuals');
     indBtn.classList.toggle('applied', indCount > 0);
@@ -1608,14 +1617,31 @@
     panel.appendChild(scopeGroup);
 
     var bossGroup = el('div', 'filter-group');
-    bossGroup.appendChild(el('h3', null, 'ボスモン秘伝（1種類だけ選べます）'));
+    var bossHead = el('h3', null, 'ボスモン秘伝（1種類だけ選べます）');
+    // ×2/×3: 本人＋伝授元2体の合計でそのボスモン秘伝が2個以上／3個ある記録だけに絞る。
+    // ボスモン名を選ぶと押せる。どちらか一方だけ選択でき、再押しで解除。
+    var bossCountBtns = el('span', 'boss-count-btns');
+    [2, 3].forEach(function (n) {
+      var b = el('button', 'boss-count-btn' + (f.bossCount === n ? ' selected' : ''), '×' + n);
+      b.type = 'button';
+      b.disabled = !f.boss;
+      b.setAttribute('aria-pressed', f.bossCount === n ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        f.bossCount = f.bossCount === n ? 0 : n; rerender();
+      });
+      bossCountBtns.appendChild(b);
+    });
+    bossHead.appendChild(bossCountBtns);
+    bossGroup.appendChild(bossHead);
     var bossChips = el('div', 'chips');
     // Muse版と同じ: 持つ個体数の多い順、未登録は薄く表示して選べない。
     // 「指定なし」チップは出さず、選んだものをもう一度押すと解除する（単一選択）。
     bossOptions(state.individuals).forEach(function (b) {
       var selected = f.boss === b.name;
       bossChips.appendChild(chip(b.name, selected, function () {
-        f.boss = f.boss === b.name ? '' : b.name; rerender();
+        f.boss = f.boss === b.name ? '' : b.name;
+        if (!f.boss) f.bossCount = 0;
+        rerender();
       }, { disabled: b.count === 0 && !selected }));
     });
     bossGroup.appendChild(bossChips);
@@ -2993,7 +3019,7 @@
     if (AB || abDataLoading) return;
     abDataLoading = true;
     var script = document.createElement('script');
-    script.src = 'ability-data.js?v=20261229c';
+    script.src = 'ability-data.js?v=20261231a';
     script.onload = function () {
       AB = global.AbilityData || null;
       abDataLoading = false;
