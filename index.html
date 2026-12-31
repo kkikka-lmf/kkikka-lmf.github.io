@@ -42,7 +42,7 @@
 (function () {
   var img = document.getElementById('top-img');
   var now = new Date(), md = (now.getMonth() + 1) * 100 + now.getDate();
-  var first = (md >= 101 && md <= 107) ? 'top-newyear.webp' : (md >= 1229 ? 'top-season.webp' : 'top.webp');
+  var first = (md >= 101 && md <= 107) ? 'top-newyear2.webp' : (md >= 1229 ? 'top-season.webp' : 'top.webp');
   var srcs = first === 'top.webp' ? ['top.webp', 'top2.webp', 'top3.webp'] : [first, 'top.webp', 'top2.webp', 'top3.webp'];
   img.src = first;
   var idx = 0, loaded = srcs.map(function (_, i) { return i === 0; });
