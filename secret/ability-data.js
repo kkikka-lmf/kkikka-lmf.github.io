@@ -1,7 +1,7 @@
 // LINEモンスターファーム 秘伝記録アプリ WEB独立版 - 能力検索データ
 // Muse版（mi-chuan-ji-lu-apuri）の client/src/ability-db.ts（LMF能力DB
 // 1366件からレネゲイド系12件を除いた1354件＋ストレイ能力40種）と
-// monster-types.ts（ライ徹モンスター一覧の全373種）・data.ts の定数を、
+// monster-types.ts（ライ徹モンスター一覧の全376種）・data.ts の定数を、
 // bun build でそのまま束ねたもの（2026-12-27移植）。本人データは含まない。
 // 更新時はMuse版の該当ファイルを直して同じ手順で再生成する。
 (() => {
@@ -1866,6 +1866,9 @@
 
   // workspace/ts-spaces/mi-chuan-ji-lu-apuri/client/src/monster-types.ts
   var MONSTER_TYPES = [
+    { name: "アリエス", species: 24, color: "yellow", category: "獣族", sub: "レアモン" },
+    { name: "グリムリーパー", species: 15, color: "yellow", category: "怪物", sub: "ロード種" },
+    { name: "トノサマ", species: 23, color: "yellow", category: "怪物", sub: "レアモン" },
     { name: "エーデルロート", species: 19, color: "red", category: "幻霊", sub: "ノーブル" },
     { name: "キャロル", species: 31, color: "green", category: "無機", sub: "レアモン" },
     { name: "ヴェルデロッサ", species: 0, color: "green", category: "魔族", sub: "レアモン" },
